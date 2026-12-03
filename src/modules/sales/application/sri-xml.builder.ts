@@ -226,4 +226,222 @@ export function buildCreditNoteXml(cn: CreditNoteOrmEntity, company: CompanyOrmE
 	);
 }
 
+export interface SriXmlRetentionDetail {
+	tax_code: string;
+	retention_code: string;
+	tax_base: number;
+	retention_percentage: number;
+	retained_value: number;
+}
+
+export interface SriXmlRetention {
+	access_key: string;
+	establishment: string;
+	emission_point: string;
+	sequential: string;
+	issue_date: string;
+	fiscal_period: string;
+	branch_address?: string | null;
+	subject_id_type: string;
+	subject_id_number: string;
+	subject_name: string;
+	subject_address?: string | null;
+	subject_email?: string | null;
+	subject_phone?: string | null;
+	support_doc_type: string;
+	support_doc_number: string;
+	support_doc_date: string;
+	notes?: string | null;
+}
+
+/**
+ * Construye el XML del Comprobante de Retención Electrónico (codDoc = '07', versión 1.0.0)
+ * según la Ficha Técnica del SRI Ecuador.
+ */
+export function buildRetentionXml(
+	ret: SriXmlRetention,
+	details: SriXmlRetentionDetail[],
+	company: CompanyOrmEntity,
+): string {
+	let rimpe = '';
+	if (company.tax_regime === 'RIMPE_EMPRENDEDOR') {
+		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE RÉGIMEN RIMPE');
+	} else if (company.tax_regime === 'RIMPE_NEGOCIO_POPULAR') {
+		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE');
+	}
+
+	const infoTributaria =
+		`<infoTributaria>${tag('ambiente', company.sri_environment || '1')}${tag('tipoEmision', '1')}` +
+		`${tag('razonSocial', company.business_name)}` +
+		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
+		`${tag('ruc', company.ruc)}${tag('claveAcceso', ret.access_key)}${tag('codDoc', '07')}` +
+		`${tag('estab', ret.establishment)}${tag('ptoEmi', ret.emission_point)}${tag('secuencial', ret.sequential)}` +
+		`${tag('dirMatriz', company.address_matriz)}${rimpe}</infoTributaria>`;
+
+	const infoCompRetencion =
+		`<infoCompRetencion>${tag('fechaEmision', ddmmyyyy(ret.issue_date))}` +
+		`${tag('dirEstablecimiento', ret.branch_address || company.address_matriz)}` +
+		(company.special_taxpayer ? tag('contribuyenteEspecial', company.special_taxpayer) : '') +
+		`${tag('obligadoContabilidad', company.obligated_accounting ? 'SI' : 'NO')}` +
+		`${tag('tipoIdentificacionSujetoRetenido', ret.subject_id_type || '04')}` +
+		`${tag('razonSocialSujetoRetenido', ret.subject_name)}` +
+		`${tag('identificacionSujetoRetenido', ret.subject_id_number)}` +
+		`${tag('periodoFiscal', ret.fiscal_period)}</infoCompRetencion>`;
+
+	// El SRI exige numDocSustento como 15 dígitos continuos (ej. 001001000012345)
+	const rawDocDigits = String(ret.support_doc_number || '').replace(/\D/g, '');
+	const numDocSustento = rawDocDigits.padStart(15, '0').slice(-15);
+	const fechaSustento = ddmmyyyy(ret.support_doc_date || ret.issue_date);
+	const codDocSustento = (ret.support_doc_type || '01').padStart(2, '0');
+
+	const impuestos = details
+		.map(
+			(d) =>
+				`<impuesto>` +
+				`${tag('codigo', d.tax_code)}` +
+				`${tag('codigoRetencion', d.retention_code)}` +
+				`${tag('baseImponible', money(d.tax_base))}` +
+				`${tag('porcentajeRetener', Number(d.retention_percentage).toFixed(2))}` +
+				`${tag('valorRetenido', money(d.retained_value))}` +
+				`${tag('codDocSustento', codDocSustento)}` +
+				`${tag('numDocSustento', numDocSustento)}` +
+				`${tag('fechaEmisionDocSustento', fechaSustento)}` +
+				`</impuesto>`,
+		)
+		.join('');
+
+	const extras: string[] = [];
+	if (ret.subject_address) extras.push(`<campoAdicional nombre="Direccion">${esc(ret.subject_address)}</campoAdicional>`);
+	if (ret.subject_email) extras.push(`<campoAdicional nombre="Email">${esc(ret.subject_email)}</campoAdicional>`);
+	if (ret.subject_phone) extras.push(`<campoAdicional nombre="Telefono">${esc(ret.subject_phone)}</campoAdicional>`);
+	if (ret.notes) extras.push(`<campoAdicional nombre="Observaciones">${esc(ret.notes)}</campoAdicional>`);
+	const infoAdicional = extras.length ? `<infoAdicional>${extras.join('')}</infoAdicional>` : '';
+
+	return (
+		`<comprobanteRetencion id="comprobante" version="1.0.0">${infoTributaria}${infoCompRetencion}` +
+		`<impuestos>${impuestos}</impuestos>${infoAdicional}</comprobanteRetencion>`
+	);
+}
+
+export interface SriXmlPurchaseLiquidationDetail {
+	code?: string | null;
+	description: string;
+	quantity: number;
+	unit_price: number;
+	discount: number;
+	tax_rate: number;
+	tax_value: number;
+	subtotal: number;
+}
+
+export interface SriXmlPurchaseLiquidation {
+	access_key: string;
+	establishment: string;
+	emission_point: string;
+	sequential: string;
+	issue_date: string;
+	branch_address?: string | null;
+	provider_id_type: string;
+	provider_id_number: string;
+	provider_name: string;
+	provider_address?: string | null;
+	provider_email?: string | null;
+	provider_phone?: string | null;
+	payment_method: string;
+	subtotal: number;
+	discount_total: number;
+	total: number;
+	notes?: string | null;
+}
+
+/**
+ * Construye el XML de Liquidación de Compra de Bienes y Prestación de Servicios (codDoc = '03', versión 1.1.0)
+ * según la Ficha Técnica del SRI Ecuador.
+ */
+export function buildPurchaseLiquidationXml(
+	liq: SriXmlPurchaseLiquidation,
+	details: SriXmlPurchaseLiquidationDetail[],
+	company: CompanyOrmEntity,
+): string {
+	if (!company.address_matriz) {
+		throw new Error('Completa la dirección de matriz de la empresa (Configuración > Empresas > Datos SRI).');
+	}
+	if (!/^\d{13}$/.test(company.ruc || '')) {
+		throw new Error('El RUC de la empresa debe tener 13 dígitos.');
+	}
+	if (!liq.access_key || liq.access_key.length !== 49) {
+		throw new Error('La liquidación de compra no tiene clave de acceso válida.');
+	}
+
+	const byRate = new Map<number, { base: number; tax: number }>();
+	for (const d of details) {
+		const rate = Number(d.tax_rate || 0);
+		const cur = byRate.get(rate) || { base: 0, tax: 0 };
+		cur.base += Number(d.subtotal || 0);
+		cur.tax += Number(d.tax_value || 0);
+		byRate.set(rate, cur);
+	}
+
+	const totalImpuestos = [...byRate.entries()]
+		.map(
+			([rate, t]) =>
+				`<totalImpuesto>${tag('codigo', '2')}${tag('codigoPorcentaje', ivaCode(rate))}` +
+				`${tag('baseImponible', money(t.base))}${tag('valor', money(t.tax))}</totalImpuesto>`,
+		)
+		.join('');
+
+	let rimpe = '';
+	if (company.tax_regime === 'RIMPE_EMPRENDEDOR') {
+		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE RÉGIMEN RIMPE');
+	} else if (company.tax_regime === 'RIMPE_NEGOCIO_POPULAR') {
+		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE');
+	}
+
+	const infoTributaria =
+		`<infoTributaria>${tag('ambiente', company.sri_environment || '1')}${tag('tipoEmision', '1')}` +
+		`${tag('razonSocial', company.business_name)}` +
+		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
+		`${tag('ruc', company.ruc)}${tag('claveAcceso', liq.access_key)}${tag('codDoc', '03')}` +
+		`${tag('estab', liq.establishment)}${tag('ptoEmi', liq.emission_point)}${tag('secuencial', liq.sequential)}` +
+		`${tag('dirMatriz', company.address_matriz)}${rimpe}</infoTributaria>`;
+
+	const infoLiquidacionCompra =
+		`<infoLiquidacionCompra>${tag('fechaEmision', ddmmyyyy(liq.issue_date))}` +
+		`${tag('dirEstablecimiento', liq.branch_address || company.address_matriz)}` +
+		(company.special_taxpayer ? tag('contribuyenteEspecial', company.special_taxpayer) : '') +
+		`${tag('obligadoContabilidad', company.obligated_accounting ? 'SI' : 'NO')}` +
+		`${tag('tipoIdentificacionProveedor', liq.provider_id_type || '05')}` +
+		`${tag('razonSocialProveedor', liq.provider_name)}` +
+		`${tag('identificacionProveedor', liq.provider_id_number)}` +
+		(liq.provider_address ? tag('direccionProveedor', liq.provider_address) : '') +
+		`${tag('totalSinImpuestos', money(liq.subtotal))}${tag('totalDescuento', money(liq.discount_total))}` +
+		`<totalConImpuestos>${totalImpuestos}</totalConImpuestos>` +
+		`${tag('importeTotal', money(liq.total))}${tag('moneda', 'DOLAR')}` +
+		`<pagos><pago>${tag('formaPago', liq.payment_method || '01')}${tag('total', money(liq.total))}</pago></pagos>` +
+		`</infoLiquidacionCompra>`;
+
+	const detalles = details
+		.map(
+			(d, i) =>
+				`<detalle>${tag('codigoPrincipal', d.code || `ITEM${i + 1}`)}${tag('descripcion', d.description)}` +
+				`${tag('cantidad', Number(d.quantity).toFixed(4))}${tag('precioUnitario', Number(d.unit_price).toFixed(4))}` +
+				`${tag('descuento', money(d.discount))}${tag('precioTotalSinImpuesto', money(d.subtotal))}` +
+				`<impuestos><impuesto>${tag('codigo', '2')}${tag('codigoPorcentaje', ivaCode(Number(d.tax_rate)))}` +
+				`${tag('tarifa', Number(d.tax_rate).toFixed(2))}${tag('baseImponible', money(d.subtotal))}` +
+				`${tag('valor', money(d.tax_value))}</impuesto></impuestos></detalle>`,
+		)
+		.join('');
+
+	const extras: string[] = [];
+	if (liq.provider_email) extras.push(`<campoAdicional nombre="Email">${esc(liq.provider_email)}</campoAdicional>`);
+	if (liq.provider_phone) extras.push(`<campoAdicional nombre="Telefono">${esc(liq.provider_phone)}</campoAdicional>`);
+	if (liq.notes) extras.push(`<campoAdicional nombre="Observaciones">${esc(liq.notes)}</campoAdicional>`);
+	const infoAdicional = extras.length ? `<infoAdicional>${extras.join('')}</infoAdicional>` : '';
+
+	return (
+		`<liquidacionCompra id="comprobante" version="1.1.0">${infoTributaria}${infoLiquidacionCompra}` +
+		`<detalles>${detalles}</detalles>${infoAdicional}</liquidacionCompra>`
+	);
+}
+
 

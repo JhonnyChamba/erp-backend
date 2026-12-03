@@ -15,6 +15,11 @@ export class ProvidersController {
 		return this.contactsService.list('provider', req.companyId);
 	}
 
+	@Get('consulta-documento/:identification')
+	consultaDocumento(@Param('identification') identification: string) {
+		return this.contactsService.consultaDocumento(identification);
+	}
+
 	@Get(':id')
 	get(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
 		return this.contactsService.get('provider', id, req.companyId);

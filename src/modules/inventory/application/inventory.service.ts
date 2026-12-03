@@ -588,7 +588,7 @@ export class InventoryService {
 	}
 
 	async createCategory(dto: CreateInventoryCategoryDto, companyId: number, userId?: number) {
-		const nextCode = dto.code?.trim() || (await this.generateNextCode(this.categoryRepo, companyId, 'CAT-'));
+		const nextCode = await this.generateNextCode(this.categoryRepo, companyId, 'CAT-');
 		const categoryType = (dto.category_type || dto.categoryType || 'ALL').trim().toUpperCase();
 
 		const entity = this.categoryRepo.create({
@@ -596,7 +596,7 @@ export class InventoryService {
 			name: dto.name.trim(),
 			category_type: categoryType,
 			description: dto.description || '',
-			enabled: (dto.enabled ?? dto.status ?? dto.ind_active) !== false,
+			enabled: true,
 			deleted: false,
 			company: { id: companyId } as any,
 			created_by: userId,

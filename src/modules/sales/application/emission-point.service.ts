@@ -7,7 +7,9 @@ import { CreateEmissionPointDto, UpdateEmissionPointDto, UpdateSequenceDto } fro
 
 const DEFAULT_DOC_TYPES = [
 	{ type: 'FACTURAS', code: '01' },
+	{ type: 'LIQUIDACIONES DE COMPRA', code: '03' },
 	{ type: 'NOTAS DE CRÉDITO', code: '04' },
+	{ type: 'COMPROBANTES DE RETENCIÓN', code: '07' },
 	{ type: 'GUÍAS DE REMISIÓN', code: '06' },
 	{ type: 'NOTAS DE DÉBITO', code: '05' },
 ];

@@ -2,13 +2,23 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InvoiceOrmEntity, InvoiceDetailOrmEntity } from './infrastructure/persistence/invoice.orm-entity';
 import { CreditNoteOrmEntity, CreditNoteDetailOrmEntity } from './infrastructure/persistence/credit-note.orm-entity';
+import { RetentionOrmEntity, RetentionDetailOrmEntity } from './infrastructure/persistence/retention.orm-entity';
+import {
+	PurchaseLiquidationOrmEntity,
+	PurchaseLiquidationDetailOrmEntity,
+} from './infrastructure/persistence/purchase-liquidation.orm-entity';
+import { PurchaseOrmEntity } from '../purchases/infrastructure/persistence/purchase.orm-entity';
 import { EmissionPointOrmEntity, EmissionPointSequenceOrmEntity } from './infrastructure/persistence/emission-point.orm-entity';
 import { BranchCompanyOrmEntity } from '../branch-company/infrastructure/persistence/branch-company.orm-entity';
 import { InvoiceService } from './application/invoice.service';
 import { CreditNoteService } from './application/credit-note.service';
+import { RetentionService } from './application/retention.service';
+import { PurchaseLiquidationService } from './application/purchase-liquidation.service';
 import { EmissionPointService } from './application/emission-point.service';
 import { InvoiceController } from './presentation/invoice.controller';
 import { CreditNoteController } from './presentation/credit-note.controller';
+import { RetentionController } from './presentation/retention.controller';
+import { PurchaseLiquidationController } from './presentation/purchase-liquidation.controller';
 import { EmissionPointController } from './presentation/emission-point.controller';
 import { InventoryItemOrmEntity } from '../inventory/infrastructure/persistence/inventory.orm-entity';
 import { CompanyOrmEntity } from '../company/infrastructure/persistence/company.orm-entity';
@@ -21,6 +31,11 @@ import { InventoryModule } from '../inventory/inventory.module';
 			InvoiceDetailOrmEntity,
 			CreditNoteOrmEntity,
 			CreditNoteDetailOrmEntity,
+			RetentionOrmEntity,
+			RetentionDetailOrmEntity,
+			PurchaseLiquidationOrmEntity,
+			PurchaseLiquidationDetailOrmEntity,
+			PurchaseOrmEntity,
 			EmissionPointOrmEntity,
 			EmissionPointSequenceOrmEntity,
 			BranchCompanyOrmEntity,
@@ -29,9 +44,15 @@ import { InventoryModule } from '../inventory/inventory.module';
 		]),
 		InventoryModule,
 	],
-	controllers: [InvoiceController, CreditNoteController, EmissionPointController],
-	providers: [InvoiceService, CreditNoteService, EmissionPointService],
-	exports: [InvoiceService, CreditNoteService, EmissionPointService],
+	controllers: [
+		InvoiceController,
+		CreditNoteController,
+		RetentionController,
+		PurchaseLiquidationController,
+		EmissionPointController,
+	],
+	providers: [InvoiceService, CreditNoteService, RetentionService, PurchaseLiquidationService, EmissionPointService],
+	exports: [InvoiceService, CreditNoteService, RetentionService, PurchaseLiquidationService, EmissionPointService],
 })
 export class SalesModule {}
 

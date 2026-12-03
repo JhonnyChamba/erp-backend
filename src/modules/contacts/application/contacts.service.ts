@@ -144,4 +144,222 @@ export class ContactsService {
 		await this.repo(kind).save(entity);
 		return { success: true };
 	}
+
+	private isValidCedula(ident: string): boolean {
+		if (!/^\d{10}$/.test(ident)) return false;
+		const prov = parseInt(ident.substring(0, 2), 10);
+		if ((prov < 1 || prov > 24) && prov !== 30) return false;
+		const third = parseInt(ident.charAt(2), 10);
+		if (third >= 6) return false;
+		const coef = [2, 1, 2, 1, 2, 1, 2, 1, 2];
+		let sum = 0;
+		for (let i = 0; i < 9; i++) {
+			let v = parseInt(ident.charAt(i), 10) * coef[i];
+			if (v >= 10) v -= 9;
+			sum += v;
+		}
+		const check = (10 - (sum % 10)) % 10;
+		return check === parseInt(ident.charAt(9), 10);
+	}
+
+	private isValidRuc(ident: string): boolean {
+		if (!/^\d{13}$/.test(ident)) return false;
+		if (ident.substring(10, 13) !== '001') return false;
+		const prov = parseInt(ident.substring(0, 2), 10);
+		if ((prov < 1 || prov > 24) && prov !== 30) return false;
+		const third = parseInt(ident.charAt(2), 10);
+		if (third < 6) return this.isValidCedula(ident.substring(0, 10));
+		if (third === 6) {
+			const coef = [3, 2, 7, 6, 5, 4, 3, 2];
+			let sum = 0;
+			for (let i = 0; i < 8; i++) sum += parseInt(ident.charAt(i), 10) * coef[i];
+			const check = (11 - (sum % 11)) % 11;
+			return check < 10 && check === parseInt(ident.charAt(8), 10);
+		}
+		if (third === 9) {
+			const coef = [4, 3, 2, 7, 6, 5, 4, 3, 2];
+			let sum = 0;
+			for (let i = 0; i < 9; i++) sum += parseInt(ident.charAt(i), 10) * coef[i];
+			const check = (11 - (sum % 11)) % 11;
+			return check < 10 && check === parseInt(ident.charAt(9), 10);
+		}
+		return false;
+	}
+
+	/**
+	 * Valida cédula o RUC ecuatoriano y consulta las APIs gratuitas del SRI y Registro Civil
+	 * exclusivamente para el directorio de contactos (sin depender del padrón de jugadores).
+	 */
+	async consultaDocumento(identification: string) {
+		const ident = (identification || '').trim();
+		const isCedula = /^\d{10}$/.test(ident);
+		const isRuc = /^\d{13}$/.test(ident);
+
+		if (isCedula && !this.isValidCedula(ident)) {
+			throw new BadRequestException('El número ingresado no es una cédula ecuatoriana válida según el Registro Civil.');
+		}
+		if (isRuc && !this.isValidRuc(ident)) {
+			throw new BadRequestException('El número ingresado no es un RUC ecuatoriano válido según el SRI.');
+		}
+		if (!isCedula && !isRuc) {
+			throw new BadRequestException('Ingrese una cédula (10 dígitos) o RUC (13 dígitos) válido.');
+		}
+
+		// 1. Consultar Catastro Oficial del SRI (gratuito, sin API key)
+		const targetRuc = isRuc ? ident : `${ident}001`;
+		try {
+			const sriResp = await fetch(
+				`https://srienlinea.sri.gob.ec/sri-catastro-sujeto-servicio-internet/rest/ConsolidadoContribuyente/obtenerPorNumerosRuc?ruc=${targetRuc}`,
+				{
+					method: 'GET',
+					headers: {
+						Accept: 'application/json, text/plain, */*',
+						Referer: 'https://srienlinea.sri.gob.ec/',
+						'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+					},
+					signal: AbortSignal.timeout(6000),
+				},
+			);
+
+			if (sriResp.ok) {
+				const data = (await sriResp.json()) as any;
+				const contribuyente = Array.isArray(data) ? data[0] : data;
+				if (contribuyente?.razonSocial) {
+					const razonSocial = String(contribuyente.razonSocial).trim();
+					let nombreComercial = String(contribuyente.nombreFantasiaComercial || contribuyente.nombreComercial || '').trim();
+					let direccion = '';
+
+					try {
+						const estResp = await fetch(
+							`https://srienlinea.sri.gob.ec/sri-catastro-sujeto-servicio-internet/rest/Establecimiento/consultarPorNumeroRuc?numeroRuc=${targetRuc}`,
+							{
+								method: 'GET',
+								headers: {
+									Accept: 'application/json, text/plain, */*',
+									Referer: 'https://srienlinea.sri.gob.ec/',
+									'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+								},
+								signal: AbortSignal.timeout(4000),
+							},
+						);
+						if (estResp.ok) {
+							const estData = (await estResp.json()) as any;
+							const estArray = Array.isArray(estData) ? estData : estData?.establecimientos || [];
+							if (estArray.length > 0) {
+								const mat = estArray.find((e: any) => e.matriz === 'SI' || e.numeroEstablecimiento === '001') || estArray[0];
+								if (mat) {
+									direccion = mat.direccionCompleta || mat.calle || '';
+									if (!nombreComercial && mat.nombreFantasiaComercial) {
+										nombreComercial = String(mat.nombreFantasiaComercial).trim();
+									}
+								}
+							}
+						}
+					} catch {
+						// Silencioso si falla la consulta secundaria de establecimiento
+					}
+
+					let name = razonSocial;
+					let lastName = '';
+					if (isCedula || (isRuc && parseInt(ident.charAt(2), 10) < 6)) {
+						const parts = razonSocial.split(/\s+/);
+						if (parts.length >= 4) {
+							lastName = `${parts[0]} ${parts[1]}`;
+							name = parts.slice(2).join(' ');
+						} else if (parts.length === 3) {
+							lastName = `${parts[0]} ${parts[1]}`;
+							name = parts[2];
+						} else if (parts.length === 2) {
+							lastName = parts[0];
+							name = parts[1];
+						}
+					}
+
+					const contact = {
+						identification: ident,
+						name,
+						lastName,
+						razonSocial,
+						nombreComercial: nombreComercial || razonSocial,
+						address: direccion,
+						phone: '',
+						email: '',
+					};
+
+					return {
+						exists: true,
+						source: isRuc ? ('SRI' as const) : ('SRI / REGISTRO_CIVIL' as const),
+						isValidCedula: isCedula,
+						isValidRuc: isRuc,
+						player: contact,
+						message: `Datos extraídos con éxito del SRI: ${razonSocial}`,
+					};
+				}
+			}
+		} catch {
+			// Continuar con proveedor alternativo si SRI no responde
+		}
+
+		// 2. Respaldo gratuito para cédula (EcuadorAPI)
+		const apiUrl = process.env.REGISTRO_CIVIL_API_URL || 'https://api.ecuadorapi.com/v1/cedula';
+		const apiKey = process.env.REGISTRO_CIVIL_API_KEY || '';
+		try {
+			const headers: Record<string, string> = { Accept: 'application/json' };
+			if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+			const url = apiUrl.includes('?') ? `${apiUrl}&cedula=${ident}` : `${apiUrl}/${ident}`;
+			const resp = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(5000) });
+			if (resp.ok) {
+				const raw = (await resp.json()) as any;
+				const fullName = raw?.full_name || raw?.nombreCompleto || raw?.nombres || raw?.name || raw?.razonSocial || '';
+				if (fullName || raw?.apellido) {
+					let firstName = String(raw?.nombre || raw?.first_name || '').trim();
+					let lastName = String(raw?.apellido || raw?.last_name || '').trim();
+					if (!firstName && !lastName && fullName) {
+						const parts = String(fullName).trim().split(/\s+/);
+						if (parts.length >= 4) {
+							lastName = `${parts[0]} ${parts[1]}`;
+							firstName = parts.slice(2).join(' ');
+						} else if (parts.length >= 2) {
+							lastName = parts[0];
+							firstName = parts.slice(1).join(' ');
+						} else {
+							firstName = String(fullName).trim();
+						}
+					}
+					const razonSocial = String(fullName || `${firstName} ${lastName}`).trim();
+					const contact = {
+						identification: ident,
+						name: firstName,
+						lastName,
+						razonSocial,
+						nombreComercial: razonSocial,
+						address: String(raw?.direccion || raw?.address || '').trim(),
+						phone: String(raw?.telefono || raw?.phone || '').trim(),
+						email: String(raw?.email || '').trim(),
+					};
+					return {
+						exists: true,
+						source: isRuc ? ('SRI / REGISTRO_CIVIL' as const) : ('REGISTRO_CIVIL' as const),
+						isValidCedula: isCedula,
+						isValidRuc: isRuc,
+						player: contact,
+						message: `Datos obtenidos de ${isRuc ? 'SRI' : 'Registro Civil'}`,
+					};
+				}
+			}
+		} catch {
+			// Silencioso si no responde el proveedor externo
+		}
+
+		return {
+			exists: false,
+			source: null,
+			isValidCedula: isCedula,
+			isValidRuc: isRuc,
+			player: null,
+			message: isRuc
+				? 'RUC verificado según el algoritmo oficial del SRI. Complete los datos.'
+				: 'Cédula válida según el Registro Civil. Complete los datos.',
+		};
+	}
 }

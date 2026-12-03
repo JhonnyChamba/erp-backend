@@ -176,11 +176,12 @@ export class PlayersService {
     const targetRuc = isRuc ? ident : `${ident}001`;
     try {
       const sriResp = await fetch(
-        `https://srienlinea.sri.gob.ec/sri-catastro-sujeto-servicio-internet/rest/ConsolidadoContribuyente/obtenerPorNumerosRuc?numeroRuc=${targetRuc}`,
+        `https://srienlinea.sri.gob.ec/sri-catastro-sujeto-servicio-internet/rest/ConsolidadoContribuyente/obtenerPorNumerosRuc?ruc=${targetRuc}`,
         {
           method: 'GET',
           headers: {
             Accept: 'application/json, text/plain, */*',
+            Referer: 'https://srienlinea.sri.gob.ec/',
             'User-Agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           },
@@ -252,6 +253,8 @@ export class PlayersService {
               identification: ident,
               name,
               lastName,
+              razonSocial,
+              nombreComercial: nombreComercial || razonSocial,
               address: direccion,
               phone: '',
               email: '',
