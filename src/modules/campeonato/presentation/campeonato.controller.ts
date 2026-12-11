@@ -1,3 +1,4 @@
+import { requireCompanyId } from 'src/common/http/company-context';
 import {
   Controller,
   Get,
@@ -20,9 +21,7 @@ export class CampeonatoController {
   constructor(private readonly campeonatoService: CampeonatoService) {}
 
   private resolveCompanyId(req: any): number {
-    const headerVal = req?.headers?.['x-company-id'];
-    const candidate = Number(headerVal) || Number(req?.companyId) || Number(req?.user?.company_id) || 1;
-    return !Number.isNaN(candidate) && candidate > 0 ? candidate : 1;
+    return requireCompanyId(req);
   }
 
   // 1. POSITIONS

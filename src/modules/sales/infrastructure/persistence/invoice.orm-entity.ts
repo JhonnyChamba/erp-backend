@@ -12,6 +12,7 @@ import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence
 
 // El número de factura es único POR EMPRESA (dos empresas pueden tener 001-001-000000001).
 @Index(['company', 'invoice_number'], { unique: true })
+@Index(['company', 'establishment', 'emission_point', 'sequential'], { unique: true })
 @Entity('tab_invoice')
 export class InvoiceOrmEntity {
 	@PrimaryGeneratedColumn()

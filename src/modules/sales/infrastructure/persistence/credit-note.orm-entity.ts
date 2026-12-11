@@ -13,6 +13,7 @@ import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence
 import { InvoiceOrmEntity } from './invoice.orm-entity';
 
 @Index(['company', 'credit_note_number'], { unique: true })
+@Index(['company', 'establishment', 'emission_point', 'sequential'], { unique: true })
 @Entity('tab_credit_note')
 export class CreditNoteOrmEntity {
 	@PrimaryGeneratedColumn()

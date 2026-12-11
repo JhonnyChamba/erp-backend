@@ -1,5 +1,6 @@
+import { requireCompanyId } from 'src/common/http/company-context';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
-import { Controller, Get, Post, Body, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Query, Req, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { InvoiceService } from '../application/invoice.service';
 import { CreateInvoiceDto } from '../application/dto/create-invoice.dto';
@@ -10,15 +11,20 @@ export class InvoiceController {
 	constructor(private readonly invoiceService: InvoiceService) {}
 
 	private resolveCompanyId(req: any, explicitId?: number): number {
-		const headerVal = req?.headers?.['x-company-id'];
-		const candidate = explicitId || Number(headerVal) || Number(req?.companyId) || Number(req?.user?.company_id) || 1;
-		return !Number.isNaN(candidate) && candidate > 0 ? candidate : 1;
+		return requireCompanyId(req, explicitId);
 	}
 
 	@Post()
 	create(@Body() dto: CreateInvoiceDto, @Req() req: any) {
 		const companyId = this.resolveCompanyId(req, dto.companyId);
 		return this.invoiceService.create(dto, companyId, req.user?.user_id);
+	}
+
+	@Post('emit')
+	@HttpCode(HttpStatus.OK)
+	emit(@Body() dto: CreateInvoiceDto, @Req() req: any) {
+		const companyId = this.resolveCompanyId(req, dto.companyId);
+		return this.invoiceService.emit(dto, companyId, req.user?.user_id);
 	}
 
 	@Get()

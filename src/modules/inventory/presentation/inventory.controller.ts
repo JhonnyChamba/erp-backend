@@ -3,6 +3,7 @@ import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req,
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { InventoryService } from '../application/inventory.service';
 import { AuthGuard } from '@nestjs/passport';
+import { requireCompanyId } from 'src/common/http/company-context';
 
 @UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
 @Controller('inventory')
@@ -10,7 +11,8 @@ export class InventoryController {
 	constructor(private readonly inventoryService: InventoryService) { }
 
 	private resolveCompanyId(queryCompanyId?: any, headerCompanyId?: any, bodyCompanyId?: any, req?: any): number {
-		return Number(queryCompanyId || bodyCompanyId || headerCompanyId || req?.user?.company_id || 1);
+		const explicit = Number(queryCompanyId || bodyCompanyId || headerCompanyId || 0) || undefined;
+		return requireCompanyId(req, explicit);
 	}
 
 	// ============================================================

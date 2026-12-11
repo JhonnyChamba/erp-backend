@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { randomInt } from 'crypto';
@@ -28,6 +28,8 @@ const lineKey = (d: { item_type?: string | null; item_id?: number | null; code?:
 
 @Injectable()
 export class CreditNoteService {
+	private readonly logger = new Logger(CreditNoteService.name);
+
 	constructor(
 		@InjectRepository(CreditNoteOrmEntity)
 		private readonly creditNoteRepo: Repository<CreditNoteOrmEntity>,
@@ -101,7 +103,7 @@ export class CreditNoteService {
 			  AND p.serie = $3
 			  AND s.document_type = $4
 			ORDER BY s.correlative DESC
-			LIMIT 1;
+			LIMIT 1 FOR UPDATE OF s;
 		`, [companyId, branchId, emissionPoint, CREDIT_NOTE_SEQUENCE_TYPE]);
 
 		if (seqRow && seqRow.length > 0) {
@@ -136,7 +138,13 @@ export class CreditNoteService {
 			throw new BadRequestException('El motivo de emisión de la nota de crédito es obligatorio según el SRI.');
 		}
 
-		const saved = await this.dataSource.transaction((manager) => this.createInTransaction(manager, dto, companyId, userId));
+		let saved: CreditNoteOrmEntity;
+		try {
+			saved = await this.dataSource.transaction((manager) => this.createInTransaction(manager, dto, companyId, userId));
+		} catch (err: any) {
+			this.logger.error(`Error creando nota de crédito (companyId=${companyId}): ${err?.message}`, err?.stack);
+			throw err;
+		}
 
 		// Si la empresa tiene habilitado el envío automático al SRI, firmar y enviar de inmediato
 		try {
@@ -212,7 +220,7 @@ export class CreditNoteService {
 		if (!branch) throw new BadRequestException('La sucursal indicada no existe en esta empresa.');
 		if (!branch.enabled) throw new BadRequestException(`La sucursal ${branch.code} - ${branch.name} está deshabilitada.`);
 
-		const establishment = branch.code.padStart(3, '0');
+		const establishment = (branch.code || '001').padStart(3, '0');
 		const emissionPoint = (dto.emission_point || branch.emission_point || '001').padStart(3, '0');
 
 		const sequential = await this.getNextSequential(manager, companyId, branch.id, establishment, emissionPoint);

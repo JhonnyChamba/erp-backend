@@ -1,10 +1,12 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
+import { assertSecretsKeyConfigured } from './common/crypto/secret-crypto';
 
 let cachedServer: any;
 
 async function createApp() {
+  assertSecretsKeyConfigured();
   const app = await NestFactory.create(AppModule, { abortOnError: false });
 
   app.useGlobalPipes(

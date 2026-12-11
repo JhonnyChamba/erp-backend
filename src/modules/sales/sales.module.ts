@@ -15,6 +15,7 @@ import { CreditNoteService } from './application/credit-note.service';
 import { RetentionService } from './application/retention.service';
 import { PurchaseLiquidationService } from './application/purchase-liquidation.service';
 import { EmissionPointService } from './application/emission-point.service';
+import { SriDocumentFlowService } from './application/sri-document-flow.service';
 import { InvoiceController } from './presentation/invoice.controller';
 import { CreditNoteController } from './presentation/credit-note.controller';
 import { RetentionController } from './presentation/retention.controller';
@@ -51,8 +52,8 @@ import { InventoryModule } from '../inventory/inventory.module';
 		PurchaseLiquidationController,
 		EmissionPointController,
 	],
-	providers: [InvoiceService, CreditNoteService, RetentionService, PurchaseLiquidationService, EmissionPointService],
-	exports: [InvoiceService, CreditNoteService, RetentionService, PurchaseLiquidationService, EmissionPointService],
+	providers: [InvoiceService, CreditNoteService, RetentionService, PurchaseLiquidationService, EmissionPointService, SriDocumentFlowService],
+	exports: [InvoiceService, CreditNoteService, RetentionService, PurchaseLiquidationService, EmissionPointService, SriDocumentFlowService],
 })
 export class SalesModule {}
 

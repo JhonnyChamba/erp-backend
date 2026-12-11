@@ -13,6 +13,7 @@ import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence
 import { PurchaseOrmEntity } from 'src/modules/purchases/infrastructure/persistence/purchase.orm-entity';
 
 @Index(['company', 'retention_number'], { unique: true })
+@Index(['company', 'establishment', 'emission_point', 'sequential'], { unique: true })
 @Entity('tab_retention')
 export class RetentionOrmEntity {
 	@PrimaryGeneratedColumn()

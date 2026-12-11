@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
-import { randomInt } from 'crypto';
 import { InvoiceOrmEntity, InvoiceDetailOrmEntity } from '../infrastructure/persistence/invoice.orm-entity';
 import { CreditNoteOrmEntity } from '../infrastructure/persistence/credit-note.orm-entity';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
@@ -13,10 +12,29 @@ import {
 import { InventoryService } from 'src/modules/inventory/application/inventory.service';
 import { BranchCompanyOrmEntity } from 'src/modules/branch-company/infrastructure/persistence/branch-company.orm-entity';
 import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
-import { decryptSecret } from 'src/common/crypto/secret-crypto';
 import { buildInvoiceXml, isSupportedIvaRate, todayInEcuador } from './sri-xml.builder';
-import { loadP12, signXadesBes } from './sri-signer';
-import { sleep, sriAuthorization, sriReception, SriEnvironment, SriMessage } from './sri-client';
+import { sleep, SriMessage } from './sri-client';
+import { generateSriAccessKey } from './sri-access-key.util';
+import { commitCorrelativeSequential, reserveNextCorrelativeSequential } from './sri-sequential.helper';
+import { SriDocumentFlowService } from './sri-document-flow.service';
+
+export interface EmitInvoiceMessage {
+	identifier: string;
+	message: string;
+	type?: string;
+}
+
+export interface EmitInvoiceResult {
+	invoice_id: number;
+	access_key: string;
+	document_number: string;
+	status: 'AUTHORIZED' | 'IN_PROCESS' | 'REJECTED' | 'ERROR';
+	stage: 'CREATED' | 'SIGNED' | 'SENT' | 'CHECKED';
+	authorization_number?: string;
+	authorization_date?: string;
+	messages: EmitInvoiceMessage[];
+	retryable: boolean;
+}
 
 @Injectable()
 export class InvoiceService {
@@ -30,51 +48,10 @@ export class InvoiceService {
 		@InjectRepository(CompanyOrmEntity)
 		private readonly companyRepo: Repository<CompanyOrmEntity>,
 		private readonly inventoryService: InventoryService,
+		private readonly sriDocumentFlow: SriDocumentFlowService,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
 	) {}
-
-	/**
-	 * Genera la clave de acceso de 49 dígitos según especificación del SRI Ecuador:
-	 * FechaEmision(8) + TipoComprobante(2=01) + RUC(13) + TipoAmbiente(1=1pruebas,2=prod) +
-	 * Serie(6=Establecimiento3+PuntoEmision3) + Secuencial(9) + CodigoNumerico(8) + TipoEmision(1) + DigitoVerificador(1 Módulo 11)
-	 */
-	private generateSRIAccessKey(
-		issueDate: string, // YYYY-MM-DD
-		ruc: string,
-		establishment: string,
-		emissionPoint: string,
-		sequential: string,
-		environment = '1', // 1: Pruebas, 2: Producción
-	): string {
-		const cleanDate = issueDate.replace(/-/g, ''); // YYYYMMDD -> DDMMYYYY
-		const parts = cleanDate.match(/^(\d{4})(\d{2})(\d{2})$/);
-		const ddmmyyyy = parts ? `${parts[3]}${parts[2]}${parts[1]}` : cleanDate;
-
-		const docType = '01'; // 01: Factura
-		const paddedRuc = ruc.padEnd(13, '0').slice(0, 13);
-		const serie = `${establishment.padStart(3, '0')}${emissionPoint.padStart(3, '0')}`;
-		const seq = sequential.padStart(9, '0');
-		// Código numérico de 8 dígitos aleatorio (campo de seguridad de la clave de acceso, ficha técnica SRI)
-		const numericCode = String(randomInt(0, 100_000_000)).padStart(8, '0');
-		const emissionType = '1'; // Normal
-
-		const raw48 = `${ddmmyyyy}${docType}${paddedRuc}${environment}${serie}${seq}${numericCode}${emissionType}`;
-
-		// Módulo 11
-		let factor = 2;
-		let sum = 0;
-		for (let i = raw48.length - 1; i >= 0; i--) {
-			sum += parseInt(raw48[i], 10) * factor;
-			factor = factor === 7 ? 2 : factor + 1;
-		}
-		const mod11 = 11 - (sum % 11);
-		let verifier = String(mod11);
-		if (mod11 === 11) verifier = '0';
-		else if (mod11 === 10) verifier = '1';
-
-		return `${raw48}${verifier}`;
-	}
 
 	private async getNextSequential(
 		manager: EntityManager,
@@ -83,41 +60,14 @@ export class InvoiceService {
 		establishment: string,
 		emissionPoint: string,
 	): Promise<string> {
-		let currentCorrelative = 0;
-		// Sin try/catch: dentro de una transacción un error de consulta la deja abortada y debe propagarse.
-		const seqRow = await manager.query(`
-			SELECT s.id, s.correlative
-			FROM tab_emission_point_sequence s
-			JOIN tab_emission_point p ON p.id = s.emission_point_id
-			WHERE p.company_id = $1
-			  AND p.branch_id = $2
-			  AND p.serie = $3
-			  AND s.document_type = 'FACTURAS'
-			LIMIT 1;
-		`, [companyId, branchId, emissionPoint]);
-
-		if (seqRow && seqRow.length > 0) {
-			currentCorrelative = Number(seqRow[0].correlative || 0);
-		}
-
-		const last = await manager.getRepository(InvoiceOrmEntity).findOne({
-			where: {
-				company: { id: companyId },
-				establishment,
-				emission_point: emissionPoint,
-			},
-			order: { id: 'DESC' },
-			select: ['id', 'sequential'],
+		return reserveNextCorrelativeSequential(manager, {
+			companyId,
+			branchId,
+			establishment,
+			emissionPoint,
+			documentType: 'FACTURAS',
+			entityClass: InvoiceOrmEntity,
 		});
-
-		let lastInvoiceNum = 0;
-		if (last?.sequential) {
-			const parsed = parseInt(last.sequential, 10);
-			if (!isNaN(parsed)) lastInvoiceNum = parsed;
-		}
-
-		const nextNum = Math.max(currentCorrelative + 1, lastInvoiceNum + 1);
-		return String(nextNum).padStart(9, '0');
 	}
 
 	async create(dto: CreateInvoiceDto, companyId: number, userId?: number) {
@@ -209,9 +159,15 @@ export class InvoiceService {
 		const issueDate = dto.issue_date || todayInEcuador();
 		const companyRuc = company.ruc.trim();
 
-		const accessKey = this.generateSRIAccessKey(
-			issueDate, companyRuc, establishment, emissionPoint, sequential, company.sri_environment || '1',
-		);
+		const accessKey = generateSriAccessKey({
+			issueDate,
+			docType: '01',
+			ruc: companyRuc,
+			establishment,
+			emissionPoint,
+			sequential,
+			environment: company.sri_environment || '1',
+		});
 
 		// Resolver bodega predeterminada de despacho para la factura
 		let headerWarehouseId = dto.warehouse_id ?? dto.warehouseId;
@@ -353,20 +309,13 @@ export class InvoiceService {
 
 		// Actualizar el nuevo correlativo en el detalle de la secuencia del punto de emisión para FACTURAS.
 		// Sin try/catch: si esta consulta falla la transacción queda abortada y el error real debe propagarse.
-		const numericSeq = parseInt(sequential, 10);
-		if (!isNaN(numericSeq)) {
-			await manager.query(`
-				UPDATE tab_emission_point_sequence s
-				SET correlative = $1, updated_at = NOW()
-				FROM tab_emission_point p
-				WHERE s.emission_point_id = p.id
-				  AND p.company_id = $2
-				  AND p.branch_id = $3
-				  AND p.serie = $4
-				  AND s.document_type = 'FACTURAS'
-				  AND s.correlative < $1;
-			`, [numericSeq, companyId, branch.id, emissionPoint]);
-		}
+		await commitCorrelativeSequential(manager, {
+			companyId,
+			branchId: branch.id,
+			emissionPoint,
+			documentType: 'FACTURAS',
+			sequential,
+		});
 
 		return saved;
 	}
@@ -476,34 +425,17 @@ export class InvoiceService {
 			throw new BadRequestException('La factura ya fue recibida por el SRI; no se puede volver a firmar.');
 		}
 
-		const company = await this.companyRepo
-			.createQueryBuilder('c')
-			.addSelect(['c.cert_p12_base64', 'c.cert_password_enc'])
-			.where('c.id = :companyId', { companyId })
-			.getOne();
-		if (!company) throw new NotFoundException('Empresa no encontrada.');
-		if (!company.cert_p12_base64 || !company.cert_password_enc) {
-			throw new BadRequestException(
-				'La empresa no tiene firma electrónica. Cárgala en Configuración > Empresas > Firma electrónica.',
-			);
-		}
+		const signed = await this.sriDocumentFlow.signXmlWithCompanyCert(
+			companyId,
+			(company) => buildInvoiceXml(invoice, company),
+			'No se pudo firmar la factura.',
+		);
 
-		try {
-			const xml = buildInvoiceXml(invoice, company);
-			const loaded = loadP12(company.cert_p12_base64, decryptSecret(company.cert_password_enc));
-			if (loaded.notAfter.getTime() < Date.now()) {
-				throw new Error(`La firma electrónica caducó el ${loaded.notAfter.toISOString().slice(0, 10)}.`);
-			}
-			const signed = signXadesBes(xml, loaded);
-
-			await this.invoiceRepo.update(
-				{ id },
-				{ signed_xml: signed, signed_at: new Date(), sign_status: 'SIGNED' },
-			);
-			return { id, sign_status: 'SIGNED', file_name: `${invoice.access_key}.xml` };
-		} catch (e: any) {
-			throw new BadRequestException(e?.message || 'No se pudo firmar la factura.');
-		}
+		await this.invoiceRepo.update(
+			{ id },
+			{ signed_xml: signed, signed_at: new Date(), sign_status: 'SIGNED' },
+		);
+		return { id, sign_status: 'SIGNED', file_name: `${invoice.access_key}.xml` };
 	}
 
 	/**
@@ -544,14 +476,13 @@ export class InvoiceService {
 			if (!invoice) throw new NotFoundException('Factura no encontrada tras firmar.');
 		}
 
-		const environment = await this.getSriEnvironment(companyId);
+		const environment = await this.sriDocumentFlow.getSriEnvironment(companyId);
 
-		let reception;
-		try {
-			reception = await sriReception(invoice.signed_xml, environment);
-		} catch (e: any) {
-			throw new BadRequestException(e?.message || 'No se pudo enviar la factura al SRI.');
-		}
+		const reception = await this.sriDocumentFlow.sendReception(
+			invoice.signed_xml,
+			environment,
+			'No se pudo enviar la factura al SRI.',
+		);
 
 		const sentAt = new Date();
 		if (reception.estado !== 'RECIBIDA') {
@@ -601,14 +532,13 @@ export class InvoiceService {
 			);
 		}
 
-		const environment = await this.getSriEnvironment(companyId);
+		const environment = await this.sriDocumentFlow.getSriEnvironment(companyId);
 
-		let authorization;
-		try {
-			authorization = await sriAuthorization(invoice.access_key, environment);
-		} catch (e: any) {
-			throw new BadRequestException(e?.message || 'No se pudo consultar la autorización en el SRI.');
-		}
+		const authorization = await this.sriDocumentFlow.queryAuthorization(
+			invoice.access_key,
+			environment,
+			'No se pudo consultar la autorización en el SRI.',
+		);
 
 		if (authorization.estado === 'AUTORIZADO') {
 			// La condición sobre status evita autorizar una factura que se anuló mientras se consultaba al SRI.
@@ -648,12 +578,6 @@ export class InvoiceService {
 		return this.buildSriResult(id, 'IN_PROCESS', authorization.mensajes);
 	}
 
-	private async getSriEnvironment(companyId: number): Promise<SriEnvironment> {
-		const company = await this.companyRepo.findOne({ where: { id: companyId }, select: ['id', 'sri_environment'] });
-		if (!company) throw new NotFoundException('Empresa no encontrada.');
-		return company.sri_environment === '2' ? '2' : '1';
-	}
-
 	private buildSriResult(id: number, sri_status: string, messages: SriMessage[], authorizationNumber?: string, authorizationDate?: string) {
 		return {
 			id,
@@ -664,6 +588,156 @@ export class InvoiceService {
 			sri_authorization_date: authorizationDate ?? null,
 			sri_messages: messages || [],
 		};
+	}
+
+	async emit(dto: CreateInvoiceDto, companyId: number, userId?: number): Promise<EmitInvoiceResult> {
+		const created = await this.create(dto, companyId, userId);
+		let current = await this.findOne(created.id, companyId);
+		let sriResult: any = (created as any)?.sri_result;
+		let stage: EmitInvoiceResult['stage'] = current.sign_status === 'SIGNED' ? 'SIGNED' : 'CREATED';
+
+		// Si auto_send_sri ya intentó firmar/enviar en create y falló antes de recibir respuesta del SRI
+		if (sriResult?.error && current.sri_status !== 'IN_PROCESS' && current.sri_status !== 'AUTHORIZED' && current.sri_status !== 'NOT_AUTHORIZED') {
+			return {
+				invoice_id: current.id,
+				access_key: current.access_key || '',
+				document_number: current.invoice_number,
+				status: 'ERROR',
+				stage,
+				messages: this.mapEmitMessages(sriResult.sri_messages, sriResult.error),
+				retryable: true,
+			};
+		}
+
+		// Paso 2: Firmar si aún no está firmada ni fue recibida por el SRI
+		if (current.sign_status !== 'SIGNED' && current.sri_status !== 'AUTHORIZED' && current.sri_status !== 'IN_PROCESS') {
+			try {
+				await this.sign(current.id, companyId);
+				stage = 'SIGNED';
+				current = await this.findOne(current.id, companyId);
+			} catch (err: any) {
+				return {
+					invoice_id: current.id,
+					access_key: current.access_key || '',
+					document_number: current.invoice_number,
+					status: 'ERROR',
+					stage: 'CREATED',
+					messages: [{ identifier: 'SIGN-ERROR', message: err?.message || 'No se pudo firmar la factura.', type: 'ERROR' }],
+					retryable: true,
+				};
+			}
+		}
+
+		// Paso 3: Enviar al SRI si aún no fue enviada
+		if (!sriResult && current.sri_status !== 'AUTHORIZED' && current.sri_status !== 'IN_PROCESS' && current.sri_status !== 'RETURNED' && current.sri_status !== 'NOT_AUTHORIZED') {
+			try {
+				sriResult = await this.sendToSri(current.id, companyId);
+				stage = 'SENT';
+				current = await this.findOne(current.id, companyId);
+			} catch (err: any) {
+				current = await this.findOne(current.id, companyId);
+				if (current.sri_status !== 'IN_PROCESS') {
+					return {
+						invoice_id: current.id,
+						access_key: current.access_key || '',
+						document_number: current.invoice_number,
+						status: 'ERROR',
+						stage,
+						messages: [{ identifier: 'SEND-ERROR', message: err?.message || 'No se pudo enviar la factura al SRI.', type: 'ERROR' }],
+						retryable: true,
+					};
+				}
+			}
+		} else if (sriResult || current.sri_status === 'AUTHORIZED' || current.sri_status === 'IN_PROCESS' || current.sri_status === 'RETURNED' || current.sri_status === 'NOT_AUTHORIZED') {
+			stage = 'SENT';
+		}
+
+		// Paso 4: Si quedó EN PROCESO, ejecutar UNA sola consulta de autorización
+		const statusAfterSend = sriResult?.sri_status || current.sri_status;
+		if (statusAfterSend === 'IN_PROCESS') {
+			try {
+				sriResult = await this.checkSriAuthorization(current.id, companyId);
+				stage = 'CHECKED';
+				current = await this.findOne(current.id, companyId);
+			} catch (err: any) {
+				return {
+					invoice_id: current.id,
+					access_key: current.access_key || '',
+					document_number: current.invoice_number,
+					status: 'IN_PROCESS',
+					stage: 'SENT',
+					messages: this.mapEmitMessages(current.sri_messages, err?.message),
+					retryable: true,
+				};
+			}
+		} else if (statusAfterSend === 'AUTHORIZED' || statusAfterSend === 'NOT_AUTHORIZED') {
+			stage = 'CHECKED';
+		}
+
+		const finalSriStatus = sriResult?.sri_status || current.sri_status;
+		const rawMessages = sriResult?.sri_messages || current.sri_messages || [];
+
+		if (finalSriStatus === 'AUTHORIZED') {
+			const authNumber = sriResult?.sri_authorization_number || current.sri_authorization_number || undefined;
+			const authDateRaw = sriResult?.sri_authorization_date || (current.sri_authorization_date ? current.sri_authorization_date.toISOString() : undefined);
+			return {
+				invoice_id: current.id,
+				access_key: current.access_key || '',
+				document_number: current.invoice_number,
+				status: 'AUTHORIZED',
+				stage: 'CHECKED',
+				authorization_number: authNumber || undefined,
+				authorization_date: authDateRaw || undefined,
+				messages: this.mapEmitMessages(rawMessages),
+				retryable: false,
+			};
+		}
+
+		if (finalSriStatus === 'IN_PROCESS') {
+			return {
+				invoice_id: current.id,
+				access_key: current.access_key || '',
+				document_number: current.invoice_number,
+				status: 'IN_PROCESS',
+				stage,
+				messages: this.mapEmitMessages(rawMessages),
+				retryable: true,
+			};
+		}
+
+		if (finalSriStatus === 'RETURNED' || finalSriStatus === 'NOT_AUTHORIZED') {
+			return {
+				invoice_id: current.id,
+				access_key: current.access_key || '',
+				document_number: current.invoice_number,
+				status: 'REJECTED',
+				stage,
+				messages: this.mapEmitMessages(rawMessages),
+				retryable: false,
+			};
+		}
+
+		return {
+			invoice_id: current.id,
+			access_key: current.access_key || '',
+			document_number: current.invoice_number,
+			status: 'ERROR',
+			stage,
+			messages: this.mapEmitMessages(rawMessages, 'Estado SRI no concluyente.'),
+			retryable: true,
+		};
+	}
+
+	private mapEmitMessages(messages?: SriMessage[] | null, fallbackError?: string): EmitInvoiceMessage[] {
+		const mapped = (messages || []).map((m) => ({
+			identifier: m.identificador || 'SRI',
+			message: m.informacionAdicional ? `${m.mensaje} (${m.informacionAdicional})` : m.mensaje,
+			type: m.tipo,
+		}));
+		if (mapped.length === 0 && fallbackError) {
+			mapped.push({ identifier: 'ERROR', message: fallbackError, type: 'ERROR' });
+		}
+		return mapped;
 	}
 
 	async getSignedXml(id: number, companyId: number) {

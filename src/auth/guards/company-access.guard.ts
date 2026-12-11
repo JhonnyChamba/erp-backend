@@ -6,8 +6,8 @@ import { AccessControlService } from '../access-control.service';
  *
  * El id de empresa lo envía el cliente (header x-company-id, query o body `companyId` / `company_id`), por lo que no es
  * confiable por sí solo: se valida que el usuario realmente pertenezca a CADA empresa indicada. Si no envía
- * ninguna, se valida la empresa del token (o la 1, que es el valor al que caen los controladores).
- * Deja el id validado en `request.companyId`.
+ * ninguna, se usa la empresa del token; si tampoco tiene (p. ej. superadmin o multiempresa en /companies),
+ * solo se permite continuar sin `request.companyId` a esos perfiles globales. Nunca cae en la empresa 1.
  */
 @Injectable()
 export class CompanyAccessGuard implements CanActivate {
@@ -29,16 +29,34 @@ export class CompanyAccessGuard implements CanActivate {
 			.filter((v) => v !== undefined && v !== null && v !== '')
 			.map((v) => Number(Array.isArray(v) ? v[0] : v));
 
-		const candidates = provided.length ? provided : [Number(user.company_id || 1)];
-
-		for (const companyId of new Set(candidates)) {
-			if (!Number.isInteger(companyId) || companyId <= 0) throw new ForbiddenException('Empresa no válida');
-			if (!(await this.accessControlService.canAccessCompany(user, companyId))) {
-				throw new ForbiddenException('No tienes acceso a la empresa indicada');
+		if (provided.length > 0) {
+			for (const companyId of new Set(provided)) {
+				if (!Number.isInteger(companyId) || companyId <= 0) {
+					throw new ForbiddenException('Empresa no válida');
+				}
+				if (!(await this.accessControlService.canAccessCompany(user, companyId))) {
+					throw new ForbiddenException('No tienes acceso a la empresa indicada');
+				}
 			}
+			request.companyId = provided[0];
+			return true;
 		}
 
-		request.companyId = candidates[0];
-		return true;
+		const tokenCompanyId = Number(user.company_id || user.companyId || 0);
+		if (Number.isInteger(tokenCompanyId) && tokenCompanyId > 0) {
+			if (!(await this.accessControlService.canAccessCompany(user, tokenCompanyId))) {
+				throw new ForbiddenException('No tienes acceso a la empresa indicada');
+			}
+			request.companyId = tokenCompanyId;
+			return true;
+		}
+
+		// Usuarios globales sin empresa asignada (superadmin/developer o multiempresa antes de elegir empresa en /companies)
+		if ((await this.accessControlService.isSuperAdmin(user)) || Boolean(user.multi_company)) {
+			request.companyId = undefined;
+			return true;
+		}
+
+		throw new ForbiddenException('Usuario sin empresa asignada');
 	}
 }

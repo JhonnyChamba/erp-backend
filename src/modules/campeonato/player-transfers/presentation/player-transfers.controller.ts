@@ -10,6 +10,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
+import { requireCompanyId } from 'src/common/http/company-context';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { PlayerTransfersService } from '../application/player-transfers.service';
 import {
@@ -24,9 +25,7 @@ export class PlayerTransfersController {
   constructor(private readonly service: PlayerTransfersService) {}
 
   private resolveCompanyId(req: any): number {
-    const headerVal = req?.headers?.['x-company-id'];
-    const candidate = Number(headerVal) || Number(req?.companyId) || Number(req?.user?.company_id) || 1;
-    return isNaN(candidate) || candidate <= 0 ? 1 : candidate;
+    return requireCompanyId(req);
   }
 
   @Get()

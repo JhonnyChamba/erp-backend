@@ -26,12 +26,14 @@ const ivaCode = (rate: number): string => {
 	return code;
 };
 
+const formatDateInEcuador = (d: Date): string =>
+	new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guayaquil', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+
 /** Fecha actual (YYYY-MM-DD) en la zona horaria de Ecuador continental, que es la que rige la fecha de emisión. */
-export const todayInEcuador = (): string =>
-	new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guayaquil', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+export const todayInEcuador = (): string => formatDateInEcuador(new Date());
 
 const ddmmyyyy = (d: string | Date) => {
-	const s = typeof d === 'string' ? d.slice(0, 10) : d.toISOString().slice(0, 10);
+	const s = typeof d === 'string' ? d.slice(0, 10) : formatDateInEcuador(d);
 	const [y, m, day] = s.split('-');
 	return `${day}/${m}/${y}`;
 };

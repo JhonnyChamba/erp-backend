@@ -1,3 +1,4 @@
+import { requireCompanyId } from 'src/common/http/company-context';
 import {
 	Controller,
 	Get,
@@ -26,9 +27,7 @@ export class AppointmentsController {
 	constructor(private readonly appointmentsService: AppointmentsService) {}
 
 	private resolveCompanyId(req: any, explicitId?: number): number {
-		const headerVal = req?.headers?.['x-company-id'];
-		const candidate = explicitId || Number(headerVal) || Number(req?.companyId) || Number(req?.user?.company_id) || 1;
-		return !Number.isNaN(candidate) && candidate > 0 ? candidate : 1;
+		return requireCompanyId(req, explicitId);
 	}
 
 	@Get()

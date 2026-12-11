@@ -1,3 +1,4 @@
+import { requireCompanyId } from 'src/common/http/company-context';
 import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
@@ -9,9 +10,7 @@ export class TeamPaymentOrdersController {
   constructor(private readonly service: TeamPaymentOrdersService) {}
 
   private resolveCompanyId(req: any): number {
-    const headerVal = req?.headers?.['x-company-id'];
-    const candidate = Number(headerVal) || Number(req?.companyId) || Number(req?.user?.company_id) || 1;
-    return !Number.isNaN(candidate) && candidate > 0 ? candidate : 1;
+    return requireCompanyId(req);
   }
 
   @Get()

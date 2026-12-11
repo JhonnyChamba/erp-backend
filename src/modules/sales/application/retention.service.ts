@@ -77,26 +77,22 @@ export class RetentionService {
 	): Promise<string> {
 		let maxCorrelative = 0;
 
-		try {
-			const seqRes = await manager.query(
-				`
-				SELECT s.correlative
-				FROM tab_emission_point_sequence s
-				INNER JOIN tab_emission_point p ON p.id = s.emission_point_id
-				WHERE p.company_id = $1
-				  AND p.branch_id = $2
-				  AND p.serie = $3
-				  AND s.document_type = $4
-				  AND s.enabled = true
-				LIMIT 1;
-			`,
-				[companyId, branchId, emissionPoint, RETENTION_SEQUENCE_TYPE],
-			);
-			if (seqRes && seqRes.length > 0) {
-				maxCorrelative = Number(seqRes[0].correlative) || 0;
-			}
-		} catch {
-			// Silencioso si no hay configuración previa
+		const seqRes = await manager.query(
+			`
+			SELECT s.correlative
+			FROM tab_emission_point_sequence s
+			INNER JOIN tab_emission_point p ON p.id = s.emission_point_id
+			WHERE p.company_id = $1
+			  AND p.branch_id = $2
+			  AND p.serie = $3
+			  AND s.document_type = $4
+			  AND s.enabled = true
+			LIMIT 1 FOR UPDATE OF s;
+		`,
+			[companyId, branchId, emissionPoint, RETENTION_SEQUENCE_TYPE],
+		);
+		if (seqRes && seqRes.length > 0) {
+			maxCorrelative = Number(seqRes[0].correlative) || 0;
 		}
 
 		const last = await manager

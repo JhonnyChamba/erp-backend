@@ -12,6 +12,7 @@ import {
 
 @Entity('tab_purchase_liquidation')
 @Index(['company_id', 'liquidation_number'], { unique: true })
+@Index(['company_id', 'establishment', 'emission_point', 'sequential'], { unique: true })
 export class PurchaseLiquidationOrmEntity {
 	@PrimaryGeneratedColumn()
 	id: number;

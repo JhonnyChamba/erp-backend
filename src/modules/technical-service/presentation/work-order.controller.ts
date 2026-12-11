@@ -1,3 +1,4 @@
+import { requireCompanyId } from 'src/common/http/company-context';
 import {
   Controller,
   Get,
@@ -39,26 +40,26 @@ export class WorkOrderController {
 
   @Post()
   create(@Body() dto: CreateWorkOrderDto, @Req() req: any) {
-    const companyId = req.companyId || req.user?.companyId || 1;
+    const companyId = requireCompanyId(req);
     return this.createUseCase.execute({ ...dto, companyId }, req.user);
   }
 
   @Get()
   list(@Query() query: ListWorkOrdersDto, @Req() req: any) {
-    const companyId = req.companyId || req.user?.companyId || 1;
+    const companyId = requireCompanyId(req);
     return this.listUseCase.execute(companyId, query);
   }
 
   @Get('next-number')
   async getNextNumber(@Req() req: any) {
-    const companyId = req.companyId || req.user?.companyId || 1;
+    const companyId = requireCompanyId(req);
     const orderNumber = await this.repository.generateNextOrderNumber(companyId);
     return { orderNumber };
   }
 
   @Get(':id')
   get(@Param('id') id: number, @Req() req: any) {
-    const companyId = req.companyId || req.user?.companyId || 1;
+    const companyId = requireCompanyId(req);
     return this.getUseCase.execute(Number(id), companyId);
   }
 
@@ -68,7 +69,7 @@ export class WorkOrderController {
     @Body() dto: UpdateWorkOrderDto,
     @Req() req: any,
   ) {
-    const companyId = req.companyId || req.user?.companyId || 1;
+    const companyId = requireCompanyId(req);
     return this.updateUseCase.execute(Number(id), companyId, dto);
   }
 
@@ -78,13 +79,13 @@ export class WorkOrderController {
     @Body() dto: UpdateWorkOrderStatusDto,
     @Req() req: any,
   ) {
-    const companyId = req.companyId || req.user?.companyId || 1;
+    const companyId = requireCompanyId(req);
     return this.updateStatusUseCase.execute(Number(id), companyId, dto);
   }
 
   @Delete(':id')
   delete(@Param('id') id: number, @Req() req: any) {
-    const companyId = req.companyId || req.user?.companyId || 1;
+    const companyId = requireCompanyId(req);
     return this.deleteUseCase.execute(Number(id), companyId);
   }
 }
