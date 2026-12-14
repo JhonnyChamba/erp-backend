@@ -190,14 +190,14 @@ export class InvoiceService {
 			}
 		}
 
-		// Validar catálogo de impuestos (tab_taxes de la empresa) y preparar entradas para el servicio de cálculo único
+		// Validar impuestos contra la configuración general global (tab_taxes) y preparar cálculo único
 		const allRequestedTaxIds = Array.from(
 			new Set(dto.details.flatMap((d) => (Array.isArray(d.tax_ids) ? d.tax_ids.map(Number) : []))),
 		);
 		if (allRequestedTaxIds.length === 0) {
 			throw new BadRequestException('Cada línea de la factura debe tener al menos un impuesto de tab_taxes.');
 		}
-		const catalogRows = await this.taxService.findEnabledForCompanyByIds(allRequestedTaxIds, companyId);
+		const catalogRows = await this.taxService.findEnabledByIds(allRequestedTaxIds);
 		const catalogById = new Map(catalogRows.map((c) => [c.id, c]));
 
 		const calculationInputs = dto.details.map((d) => {

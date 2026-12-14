@@ -3,28 +3,18 @@ import {
 	CreateDateColumn,
 	Entity,
 	Index,
-	JoinColumn,
-	ManyToOne,
 	PrimaryGeneratedColumn,
 	UpdateDateColumn,
 } from 'typeorm';
-import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
 
-@Index(['company_id', 'code'], { unique: true, where: '"deleted" = false' })
-@Index(['company_id', 'type', 'sri_percentage_code'], { unique: true, where: '"deleted" = false' })
+@Index(['code'], { unique: true, where: '"deleted" = false' })
+@Index(['type', 'sri_percentage_code'], { unique: true, where: '"deleted" = false' })
 @Entity('tab_taxes')
 export class TaxOrmEntity {
 	@PrimaryGeneratedColumn()
 	id: number;
 
-	@Column({ name: 'company_id' })
-	company_id: number;
-
-	@ManyToOne(() => CompanyOrmEntity, { nullable: false, onDelete: 'CASCADE' })
-	@JoinColumn({ name: 'company_id' })
-	company: CompanyOrmEntity;
-
-	// Código interno único por empresa (ej. 'IVA-15', 'ICE-3051', 'IRBPNR-5001')
+	// Código interno único global (ej. 'IVA-15', 'ICE-3051', 'IRBPNR-5001')
 	@Column({ length: 50 })
 	code: string;
 

@@ -4,7 +4,24 @@ export class CreateTaxCatalogAndInvoiceTaxTables1796800000000 implements Migrati
 	name = 'CreateTaxCatalogAndInvoiceTaxTables1796800000000';
 
 	public async up(queryRunner: QueryRunner): Promise<void> {
-		// 1. Ampliar tab_taxes (única tabla de impuestos) manteniendo company_id, code, percentage, description, status e is_default
+		// 1. Convertir tab_taxes en configuración general global (sin company_id) y agregar columnas dinámicas SRI
+		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP CONSTRAINT IF EXISTS "FK_tab_taxes_company";`);
+		await queryRunner.query(`DROP INDEX IF EXISTS "IDX_tab_taxes_company";`);
+		await queryRunner.query(`
+			DO $$
+			DECLARE idx record;
+			BEGIN
+				FOR idx IN
+					SELECT indexname FROM pg_indexes
+					WHERE tablename = 'tab_taxes' AND indexname <> 'tab_taxes_pkey'
+				LOOP
+					EXECUTE 'DROP INDEX IF EXISTS "' || idx.indexname || '"';
+				END LOOP;
+			END $$;
+		`);
+		await queryRunner.query(`TRUNCATE TABLE "tab_taxes" RESTART IDENTITY CASCADE;`);
+		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "company_id";`);
+
 		await queryRunner.query(`ALTER TABLE "tab_taxes" ADD COLUMN IF NOT EXISTS "type" VARCHAR(30) NOT NULL DEFAULT 'IVA';`);
 		await queryRunner.query(`ALTER TABLE "tab_taxes" ADD COLUMN IF NOT EXISTS "sri_tax_code" VARCHAR(10) NOT NULL DEFAULT '2';`);
 		await queryRunner.query(`ALTER TABLE "tab_taxes" ADD COLUMN IF NOT EXISTS "sri_percentage_code" VARCHAR(20) NOT NULL DEFAULT '0';`);
@@ -17,17 +34,14 @@ export class CreateTaxCatalogAndInvoiceTaxTables1796800000000 implements Migrati
 		await queryRunner.query(`ALTER TABLE "tab_taxes" ADD COLUMN IF NOT EXISTS "created_by" INTEGER NULL;`);
 		await queryRunner.query(`ALTER TABLE "tab_taxes" ADD COLUMN IF NOT EXISTS "updated_by" INTEGER NULL;`);
 
-		// Limpiar datos de prueba previos en tab_taxes para evitar conflictos con las nuevas claves únicas
-		await queryRunner.query(`TRUNCATE TABLE "tab_taxes" RESTART IDENTITY CASCADE;`);
-
 		await queryRunner.query(`
-			CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tab_taxes_company_code"
-			ON "tab_taxes" ("company_id", "code")
+			CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tab_taxes_code"
+			ON "tab_taxes" ("code")
 			WHERE "deleted" = false;
 		`);
 		await queryRunner.query(`
-			CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tab_taxes_company_type_sri_pct"
-			ON "tab_taxes" ("company_id", "type", "sri_percentage_code")
+			CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tab_taxes_type_sri_pct"
+			ON "tab_taxes" ("type", "sri_percentage_code")
 			WHERE "deleted" = false;
 		`);
 
@@ -58,26 +72,22 @@ export class CreateTaxCatalogAndInvoiceTaxTables1796800000000 implements Migrati
 			{ code: 'IRBPNR-5001', type: 'IRBPNR', tax: '5', pct: '5001', desc: 'IRBPNR', rate: 0, method: 'SPECIFIC_PER_UNIT', unit: 0.02, toVat: false, recVat: false, order: 30, def: false },
 		];
 
-		// Insertar los impuestos del SRI para cada empresa existente en tab_company
-		const companies: Array<{ id: number }> = await queryRunner.query(`SELECT "id" FROM "tab_company" WHERE "deleted" = false ORDER BY "id" ASC;`);
-		for (const comp of companies) {
-			for (const s of seeds) {
-				await queryRunner.query(
-					`
-					INSERT INTO "tab_taxes" (
-						"company_id", "code", "type", "sri_tax_code", "sri_percentage_code", "description",
-						"percentage", "calculation_method", "unit_amount", "applies_to_vat_base", "receives_prior_tax_base",
-						"calculation_order", "status", "is_default", "deleted"
-					)
-					SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'ACTIVO', $13, false
-					WHERE NOT EXISTS (
-						SELECT 1 FROM "tab_taxes"
-						WHERE "company_id" = $1 AND ("code" = $2 OR ("type" = $3 AND "sri_percentage_code" = $5)) AND "deleted" = false
-					);
-				`,
-					[comp.id, s.code, s.type, s.tax, s.pct, s.desc, s.rate, s.method, s.unit, s.toVat, s.recVat, s.order, s.def],
+		for (const s of seeds) {
+			await queryRunner.query(
+				`
+				INSERT INTO "tab_taxes" (
+					"code", "type", "sri_tax_code", "sri_percentage_code", "description",
+					"percentage", "calculation_method", "unit_amount", "applies_to_vat_base", "receives_prior_tax_base",
+					"calculation_order", "status", "is_default", "deleted"
+				)
+				SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ACTIVO', $12, false
+				WHERE NOT EXISTS (
+					SELECT 1 FROM "tab_taxes"
+					WHERE ("code" = $1 OR ("type" = $2 AND "sri_percentage_code" = $4)) AND "deleted" = false
 				);
-			}
+			`,
+				[s.code, s.type, s.tax, s.pct, s.desc, s.rate, s.method, s.unit, s.toVat, s.recVat, s.order, s.def],
+			);
 		}
 
 		// 2. Limpiar columnas antiguas de impuestos en factura y detalle (datos de prueba)
@@ -87,7 +97,7 @@ export class CreateTaxCatalogAndInvoiceTaxTables1796800000000 implements Migrati
 		await queryRunner.query(`ALTER TABLE "tab_invoice_detail" DROP COLUMN IF EXISTS "tax_value";`);
 		await queryRunner.query(`ALTER TABLE "tab_invoice_detail" ADD COLUMN IF NOT EXISTS "tax_units" NUMERIC(12,4) NULL;`);
 
-		// 3. Crear tablas de impuestos por línea y resumen en cabecera de factura con FK a tab_taxes
+		// 3. Crear tablas de impuestos por línea y resumen en cabecera con FK tax_id -> tab_taxes(id)
 		await queryRunner.query(`
 			CREATE TABLE IF NOT EXISTS "tab_invoice_detail_tax" (
 				"id" SERIAL PRIMARY KEY,
@@ -143,17 +153,8 @@ export class CreateTaxCatalogAndInvoiceTaxTables1796800000000 implements Migrati
 		await queryRunner.query(`ALTER TABLE "tab_invoice_detail" ADD COLUMN IF NOT EXISTS "tax_value" NUMERIC(12,2) NOT NULL DEFAULT 0;`);
 		await queryRunner.query(`ALTER TABLE "tab_invoice" ADD COLUMN IF NOT EXISTS "subtotal_zero_tax" NUMERIC(12,2) NOT NULL DEFAULT 0;`);
 		await queryRunner.query(`ALTER TABLE "tab_invoice" ADD COLUMN IF NOT EXISTS "subtotal_taxable" NUMERIC(12,2) NOT NULL DEFAULT 0;`);
-		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_tab_taxes_company_type_sri_pct";`);
-		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_tab_taxes_company_code";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "updated_by";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "created_by";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "calculation_order";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "receives_prior_tax_base";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "applies_to_vat_base";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "unit_amount";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "calculation_method";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "sri_percentage_code";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "sri_tax_code";`);
-		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "type";`);
+		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_tab_taxes_type_sri_pct";`);
+		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_tab_taxes_code";`);
+		await queryRunner.query(`ALTER TABLE "tab_taxes" ADD COLUMN IF NOT EXISTS "company_id" INTEGER NULL;`);
 	}
 }
