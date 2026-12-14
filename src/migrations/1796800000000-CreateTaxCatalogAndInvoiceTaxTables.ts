@@ -7,19 +7,9 @@ export class CreateTaxCatalogAndInvoiceTaxTables1796800000000 implements Migrati
 		// 1. Convertir tab_taxes en configuración general global (sin company_id) y agregar columnas dinámicas SRI
 		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP CONSTRAINT IF EXISTS "FK_tab_taxes_company";`);
 		await queryRunner.query(`DROP INDEX IF EXISTS "IDX_tab_taxes_company";`);
-		await queryRunner.query(`
-			DO $$
-			DECLARE idx record;
-			BEGIN
-				FOR idx IN
-					SELECT indexname FROM pg_indexes
-					WHERE tablename = 'tab_taxes' AND indexname <> 'tab_taxes_pkey'
-				LOOP
-					EXECUTE 'DROP INDEX IF EXISTS "' || idx.indexname || '"';
-				END LOOP;
-			END $$;
-		`);
-		await queryRunner.query(`TRUNCATE TABLE "tab_taxes" RESTART IDENTITY CASCADE;`);
+		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_tab_taxes_company_code";`);
+		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_tab_taxes_company_type_sri_pct";`);
+		await queryRunner.query(`DELETE FROM "tab_taxes";`);
 		await queryRunner.query(`ALTER TABLE "tab_taxes" DROP COLUMN IF EXISTS "company_id";`);
 
 		await queryRunner.query(`ALTER TABLE "tab_taxes" ADD COLUMN IF NOT EXISTS "type" VARCHAR(30) NOT NULL DEFAULT 'IVA';`);

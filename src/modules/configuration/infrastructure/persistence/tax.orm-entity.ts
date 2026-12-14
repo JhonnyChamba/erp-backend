@@ -46,6 +46,10 @@ export class TaxOrmEntity {
 	@Column('numeric', { precision: 12, scale: 4, default: 0 })
 	unit_amount: number;
 
+	// Qué base se registra en XML, resumen y RIDE: 'MONETARY' (dólares) | 'UNITS' (unidades)
+	@Column({ length: 20, default: 'MONETARY' })
+	base_type: string;
+
 	// Si su valor calculado entra en la base imponible de impuestos posteriores con receives_prior_tax_base = true
 	@Column({ default: false })
 	applies_to_vat_base: boolean;
@@ -57,6 +61,10 @@ export class TaxOrmEntity {
 	// Orden de evaluación en la línea (ej. 10 = ICE, 20 = IVA, 30 = IRBPNR)
 	@Column({ type: 'int', default: 20 })
 	calculation_order: number;
+
+	// Indica si la tarifa y codificación fueron verificadas contra la ficha técnica vigente del SRI
+	@Column({ default: true })
+	verified: boolean;
 
 	@Column({ length: 20, default: 'ACTIVO' })
 	status: string;

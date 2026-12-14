@@ -10,6 +10,7 @@ const IVA_15: TaxRuleInput = {
 	percentage: 15,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
+	base_type: 'MONETARY',
 	applies_to_vat_base: false,
 	receives_prior_tax_base: true,
 	calculation_order: 20,
@@ -24,6 +25,7 @@ const IVA_5: TaxRuleInput = {
 	percentage: 5,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
+	base_type: 'MONETARY',
 	applies_to_vat_base: false,
 	receives_prior_tax_base: true,
 	calculation_order: 20,
@@ -38,6 +40,7 @@ const IVA_0: TaxRuleInput = {
 	percentage: 0,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
+	base_type: 'MONETARY',
 	applies_to_vat_base: false,
 	receives_prior_tax_base: true,
 	calculation_order: 20,
@@ -52,6 +55,7 @@ const IVA_NO_OBJETO: TaxRuleInput = {
 	percentage: 0,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
+	base_type: 'MONETARY',
 	applies_to_vat_base: false,
 	receives_prior_tax_base: true,
 	calculation_order: 20,
@@ -66,6 +70,7 @@ const IVA_EXENTO: TaxRuleInput = {
 	percentage: 0,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
+	base_type: 'MONETARY',
 	applies_to_vat_base: false,
 	receives_prior_tax_base: true,
 	calculation_order: 20,
@@ -80,6 +85,7 @@ const ICE_BEBIDAS_10: TaxRuleInput = {
 	percentage: 10,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
+	base_type: 'MONETARY',
 	applies_to_vat_base: true,
 	receives_prior_tax_base: false,
 	calculation_order: 10,
@@ -94,6 +100,7 @@ const ICE_FUNDAS: TaxRuleInput = {
 	percentage: 0,
 	calculation_method: 'SPECIFIC_PER_UNIT',
 	unit_amount: 0.08,
+	base_type: 'MONETARY',
 	applies_to_vat_base: true,
 	receives_prior_tax_base: false,
 	calculation_order: 10,
@@ -108,6 +115,7 @@ const IRBPNR: TaxRuleInput = {
 	percentage: 0,
 	calculation_method: 'SPECIFIC_PER_UNIT',
 	unit_amount: 0.02,
+	base_type: 'UNITS',
 	applies_to_vat_base: false,
 	receives_prior_tax_base: false,
 	calculation_order: 30,
@@ -221,16 +229,108 @@ describe('tax-calculation.util & buildInvoiceXml', () => {
 		expect(res.total).toBe(126.5);
 	});
 
-	it('calcula ICE específico usando tax_units cuando viene informado y quantity si no', () => {
-		const res = calculateInvoiceTaxes([
-			// Caja de 1 unidad vendida a $10.00 pero con 24 unidades tributables (tax_units = 24)
+	it('calcula ICE específico con tax_units para ambos valores de base_type (MONETARY y UNITS) y genera el XML correspondiente', () => {
+		// 1. Caso base_type = 'MONETARY': tax_value usa tax_units (24 * 0.08 = 1.92), pero baseImponible XML es monetaria (10.00)
+		const resMonetary = calculateInvoiceTaxes([
 			{ quantity: 1, unit_price: 10, tax_units: 24, applied_taxes: [ICE_FUNDAS, IVA_15] },
 		]);
 
-		// ICE = 24 * 0.08 = 1.92; Base IVA = 10 + 1.92 = 11.92; IVA = round2(11.92 * 0.15) = 1.79
-		expect(res.lines[0].taxes[0]).toMatchObject({ type: 'ICE', tax_base: 24, tax_value: 1.92 });
-		expect(res.lines[0].taxes[1]).toMatchObject({ type: 'IVA', tax_base: 11.92, tax_value: 1.79 });
-		expect(res.total).toBe(13.71);
+		expect(resMonetary.lines[0].taxes[0]).toMatchObject({
+			type: 'ICE',
+			base_type: 'MONETARY',
+			tax_units: 24,
+			tax_base: 10,
+			tax_value: 1.92,
+		});
+		expect(resMonetary.lines[0].taxes[1]).toMatchObject({
+			type: 'IVA',
+			base_type: 'MONETARY',
+			tax_units: null,
+			tax_base: 11.92,
+			tax_value: 1.79,
+		});
+		expect(resMonetary.total).toBe(13.71);
+
+		const xmlMonetary = buildInvoiceXml(
+			{
+				access_key: '1412202601179001382000110010010000000031234567810',
+				establishment: '001',
+				emission_point: '001',
+				sequential: '000000003',
+				issue_date: '2026-12-14',
+				customer_id_type: '07',
+				customer_id_number: '9999999999999',
+				customer_name: 'CONSUMIDOR FINAL',
+				payment_method: '01',
+				subtotal: resMonetary.subtotal,
+				discount_total: resMonetary.discount_total,
+				tax_total: resMonetary.tax_total,
+				total: resMonetary.total,
+				taxes: resMonetary.header_taxes,
+				details: [
+					{
+						code: 'P003',
+						description: 'Caja fundas',
+						quantity: 1,
+						unit_price: 10,
+						discount: 0,
+						subtotal: resMonetary.lines[0].subtotal,
+						total: resMonetary.lines[0].total,
+						taxes: resMonetary.lines[0].taxes,
+					},
+				],
+			} as any,
+			mockCompany,
+		);
+		expect(xmlMonetary).toContain('<codigo>3</codigo><codigoPorcentaje>3680</codigoPorcentaje><tarifa>0.08</tarifa><baseImponible>10.00</baseImponible><valor>1.92</valor>');
+		expect(xmlMonetary).toContain('<totalImpuesto><codigo>3</codigo><codigoPorcentaje>3680</codigoPorcentaje><baseImponible>10.00</baseImponible><valor>1.92</valor></totalImpuesto>');
+
+		// 2. Caso base_type = 'UNITS': tax_value sigue siendo 24 * 0.08 = 1.92, y baseImponible XML es las unidades (24.00)
+		const ICE_FUNDAS_UNITS: TaxRuleInput = { ...ICE_FUNDAS, base_type: 'UNITS' };
+		const resUnits = calculateInvoiceTaxes([
+			{ quantity: 1, unit_price: 10, tax_units: 24, applied_taxes: [ICE_FUNDAS_UNITS, IVA_15] },
+		]);
+
+		expect(resUnits.lines[0].taxes[0]).toMatchObject({
+			type: 'ICE',
+			base_type: 'UNITS',
+			tax_units: 24,
+			tax_base: 24,
+			tax_value: 1.92,
+		});
+		const xmlUnits = buildInvoiceXml(
+			{
+				access_key: '1412202601179001382000110010010000000041234567810',
+				establishment: '001',
+				emission_point: '001',
+				sequential: '000000004',
+				issue_date: '2026-12-14',
+				customer_id_type: '07',
+				customer_id_number: '9999999999999',
+				customer_name: 'CONSUMIDOR FINAL',
+				payment_method: '01',
+				subtotal: resUnits.subtotal,
+				discount_total: resUnits.discount_total,
+				tax_total: resUnits.tax_total,
+				total: resUnits.total,
+				taxes: resUnits.header_taxes,
+				details: [
+					{
+						code: 'P004',
+						description: 'Caja fundas unidades',
+						quantity: 1,
+						unit_price: 10,
+						discount: 0,
+						subtotal: resUnits.lines[0].subtotal,
+						total: resUnits.lines[0].total,
+						taxes: resUnits.lines[0].taxes,
+					},
+				],
+			} as any,
+			mockCompany,
+		);
+		expect(xmlUnits).toContain('<codigo>3</codigo><codigoPorcentaje>3680</codigoPorcentaje><tarifa>0.08</tarifa><baseImponible>24.00</baseImponible><valor>1.92</valor>');
+		expect(xmlUnits).toContain('<totalImpuesto><codigo>3</codigo><codigoPorcentaje>3680</codigoPorcentaje><baseImponible>24.00</baseImponible><valor>1.92</valor></totalImpuesto>');
 	});
 
 	it('calcula IRBPNR por unidad sin integrarlo a la base imponible del IVA', () => {
@@ -266,6 +366,7 @@ describe('tax-calculation.util & buildInvoiceXml', () => {
 			percentage: 7,
 			calculation_method: 'PERCENTAGE',
 			unit_amount: 0,
+			base_type: 'MONETARY',
 			applies_to_vat_base: false,
 			receives_prior_tax_base: true,
 			calculation_order: 20,

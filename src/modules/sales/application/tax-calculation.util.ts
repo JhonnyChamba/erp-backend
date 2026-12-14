@@ -1,3 +1,5 @@
+export type TaxBaseType = 'MONETARY' | 'UNITS';
+
 export interface TaxRuleInput {
 	id: number;
 	type: string;
@@ -7,6 +9,7 @@ export interface TaxRuleInput {
 	percentage: number;
 	calculation_method: 'PERCENTAGE' | 'SPECIFIC_PER_UNIT' | string;
 	unit_amount: number;
+	base_type: TaxBaseType | string;
 	applies_to_vat_base: boolean;
 	receives_prior_tax_base: boolean;
 	calculation_order: number;
@@ -27,6 +30,8 @@ export interface CalculatedDetailTax {
 	sri_tax_code: string;
 	tax_code: string;
 	tax_rate: number;
+	base_type: TaxBaseType;
+	tax_units: number | null;
 	tax_base: number;
 	tax_value: number;
 }
@@ -46,6 +51,7 @@ export interface CalculatedHeaderTax {
 	sri_tax_code: string;
 	tax_code: string;
 	tax_rate: number;
+	base_type: TaxBaseType;
 	tax_base: number;
 	tax_value: number;
 }
@@ -63,7 +69,7 @@ export const round2 = (value: number): number => Number((Number.isFinite(value) 
 
 /**
  * Calcula los impuestos de una línea en orden ascendente por `calculation_order`,
- * sin códigos ni tipos de impuesto quemados.
+ * usando `base_type` ('MONETARY' | 'UNITS') para definir `tax_base` sin lógica quemada por tipo.
  */
 export function calculateInvoiceLineTaxes(line: InvoiceLineTaxInput): CalculatedInvoiceLine {
 	const qty = Number(line.quantity || 0);
@@ -83,15 +89,18 @@ export function calculateInvoiceLineTaxes(line: InvoiceLineTaxInput): Calculated
 
 	for (const rule of sortedRules) {
 		const isSpecific = String(rule.calculation_method || '').toUpperCase() === 'SPECIFIC_PER_UNIT';
+		const baseType: TaxBaseType = String(rule.base_type || 'MONETARY').toUpperCase() === 'UNITS' ? 'UNITS' : 'MONETARY';
 		let baseRaw = 0;
 		let taxRate = 0;
 		let taxValue = 0;
+		let taxUnitsOut: number | null = null;
 
 		if (isSpecific) {
-			const units = line.tax_units !== undefined && line.tax_units !== null ? Number(line.tax_units) : qty;
-			baseRaw = Math.max(0, units);
+			const units = Math.max(0, line.tax_units !== undefined && line.tax_units !== null ? Number(line.tax_units) : qty);
+			taxUnitsOut = units;
 			taxRate = Number(rule.unit_amount || 0);
-			taxValue = round2(baseRaw * taxRate);
+			taxValue = round2(units * taxRate);
+			baseRaw = baseType === 'UNITS' ? units : rawSubtotal;
 		} else {
 			baseRaw = rule.receives_prior_tax_base ? rawSubtotal + extraVatBase : rawSubtotal;
 			taxRate = Number(rule.percentage || 0);
@@ -110,6 +119,8 @@ export function calculateInvoiceLineTaxes(line: InvoiceLineTaxInput): Calculated
 			sri_tax_code: rule.sri_tax_code,
 			tax_code: rule.sri_percentage_code,
 			tax_rate: taxRate,
+			base_type: baseType,
+			tax_units: taxUnitsOut,
 			tax_base: round2(baseRaw),
 			tax_value: taxValue,
 		});
@@ -126,7 +137,7 @@ export function calculateInvoiceLineTaxes(line: InvoiceLineTaxInput): Calculated
 
 /**
  * Calcula líneas y resumen de impuestos de cabecera agrupados por
- * (type, sri_tax_code, tax_code, tax_rate), asegurando cuadre exacto con `total`.
+ * (type, sri_tax_code, tax_code, base_type, tax_rate), asegurando cuadre exacto con `total`.
  */
 export function calculateInvoiceTaxes(lines: InvoiceLineTaxInput[]): CalculatedInvoiceTotals {
 	const calculatedLines = lines.map((l) => calculateInvoiceLineTaxes(l));
@@ -144,7 +155,7 @@ export function calculateInvoiceTaxes(lines: InvoiceLineTaxInput[]): CalculatedI
 		taxSum += calc.tax_total;
 
 		for (const t of calc.taxes) {
-			const key = `${t.type}|${t.sri_tax_code}|${t.tax_code}|${Number(t.tax_rate).toFixed(4)}`;
+			const key = `${t.type}|${t.sri_tax_code}|${t.tax_code}|${t.base_type}|${Number(t.tax_rate).toFixed(4)}`;
 			const cur = headerMap.get(key) || {
 				tax_id: t.tax_id,
 				type: t.type,
@@ -152,6 +163,7 @@ export function calculateInvoiceTaxes(lines: InvoiceLineTaxInput[]): CalculatedI
 				sri_tax_code: t.sri_tax_code,
 				tax_code: t.tax_code,
 				tax_rate: t.tax_rate,
+				base_type: t.base_type,
 				tax_base: 0,
 				tax_value: 0,
 			};

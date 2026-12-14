@@ -39,6 +39,11 @@ export class CreateTaxDto {
 	@IsOptional()
 	unit_amount?: number;
 
+	@IsString()
+	@IsIn(['MONETARY', 'UNITS'])
+	@IsOptional()
+	base_type?: 'MONETARY' | 'UNITS';
+
 	@IsBoolean()
 	@IsOptional()
 	applies_to_vat_base?: boolean;
@@ -52,6 +57,10 @@ export class CreateTaxDto {
 	@Min(0)
 	@IsOptional()
 	calculation_order?: number;
+
+	@IsBoolean()
+	@IsOptional()
+	verified?: boolean;
 
 	@IsString()
 	@IsOptional()
@@ -100,6 +109,11 @@ export class UpdateTaxDto {
 	@IsOptional()
 	unit_amount?: number;
 
+	@IsString()
+	@IsIn(['MONETARY', 'UNITS'])
+	@IsOptional()
+	base_type?: 'MONETARY' | 'UNITS';
+
 	@IsBoolean()
 	@IsOptional()
 	applies_to_vat_base?: boolean;
@@ -113,6 +127,10 @@ export class UpdateTaxDto {
 	@Min(0)
 	@IsOptional()
 	calculation_order?: number;
+
+	@IsBoolean()
+	@IsOptional()
+	verified?: boolean;
 
 	@IsString()
 	@IsOptional()

@@ -1,4 +1,4 @@
-import { IsBoolean, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateInventoryItemDto {
@@ -62,14 +62,26 @@ export class CreateInventoryItemDto {
 	salePrice?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	taxRate?: number;
+	vatTaxId?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extraTaxIds?: number[];
 
 	@Type(() => Number)
 	@IsNumber()
@@ -183,14 +195,26 @@ export class UpdateInventoryItemDto {
 	salePrice?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	taxRate?: number;
+	vatTaxId?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extraTaxIds?: number[];
 
 	@Type(() => Number)
 	@IsNumber()
@@ -290,14 +314,26 @@ export class CreateInventoryServiceDto {
 	salePrice?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	taxRate?: number;
+	vatTaxId?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extraTaxIds?: number[];
 
 	@IsString()
 	@IsOptional()
@@ -367,14 +403,26 @@ export class UpdateInventoryServiceDto {
 	salePrice?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	taxRate?: number;
+	vatTaxId?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extraTaxIds?: number[];
 
 	@IsString()
 	@IsOptional()
@@ -464,14 +512,26 @@ export class CreateInventorySubcontractDto {
 	suggestedPrice?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	taxRate?: number;
+	vatTaxId?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extraTaxIds?: number[];
 
 	@IsBoolean()
 	@IsOptional()
@@ -561,14 +621,26 @@ export class UpdateInventorySubcontractDto {
 	suggestedPrice?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	taxRate?: number;
+	vatTaxId?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extraTaxIds?: number[];
 
 	@IsBoolean()
 	@IsOptional()
@@ -844,9 +916,15 @@ export class CreateUnifiedItemDto {
 	purchase_price?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
 
 	@IsBoolean()
 	@IsOptional()
@@ -919,9 +997,15 @@ export class UpdateUnifiedItemDto {
 	purchase_price?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsInt()
 	@IsOptional()
-	tax_rate?: number;
+	vat_tax_id?: number | null;
+
+	@IsArray()
+	@Type(() => Number)
+	@IsInt({ each: true })
+	@IsOptional()
+	extra_tax_ids?: number[];
 
 	@IsBoolean()
 	@IsOptional()

@@ -225,10 +225,14 @@ export class InvoiceService {
 			if (ids.length === 0) {
 				throw new BadRequestException(`La línea "${d.description}" debe tener al menos un impuesto.`);
 			}
+			if (new Set(ids).size !== ids.length) {
+				throw new BadRequestException(`La línea "${d.description}" contiene impuestos repetidos.`);
+			}
+
 			const appliedTaxes = ids.map((id) => {
 				const found = catalogById.get(id);
 				if (!found) {
-					throw new BadRequestException(`El impuesto ID ${id} en "${d.description}" no existe, está deshabilitado o no pertenece a esta empresa.`);
+					throw new BadRequestException(`El impuesto ID ${id} en "${d.description}" no existe, está inactivo o fue eliminado.`);
 				}
 				return {
 					id: found.id,
@@ -239,11 +243,32 @@ export class InvoiceService {
 					percentage: Number(found.percentage),
 					calculation_method: found.calculation_method,
 					unit_amount: Number(found.unit_amount),
+					base_type: found.base_type || 'MONETARY',
 					applies_to_vat_base: Boolean(found.applies_to_vat_base),
 					receives_prior_tax_base: Boolean(found.receives_prior_tax_base),
 					calculation_order: Number(found.calculation_order),
 				};
 			});
+
+			// Validar composición por sri_tax_code: exactamente un IVA ('2') y como máximo uno por cada otro sri_tax_code
+			const countBySriTaxCode = new Map<string, number>();
+			for (const t of appliedTaxes) {
+				const code = String(t.sri_tax_code || '').trim();
+				countBySriTaxCode.set(code, (countBySriTaxCode.get(code) || 0) + 1);
+			}
+			const vatCount = countBySriTaxCode.get('2') || 0;
+			if (vatCount !== 1) {
+				throw new BadRequestException(
+					`La línea "${d.description}" debe tener exactamente un impuesto IVA (código SRI '2'); se encontraron ${vatCount}.`,
+				);
+			}
+			for (const [sriCode, count] of countBySriTaxCode.entries()) {
+				if (sriCode !== '2' && count > 1) {
+					throw new BadRequestException(
+						`La línea "${d.description}" solo puede incluir un impuesto por cada código SRI (código '${sriCode}' repetido ${count} veces).`,
+					);
+				}
+			}
 
 			return {
 				quantity: qty,
@@ -314,6 +339,7 @@ export class InvoiceService {
 				sri_tax_code: ht.sri_tax_code,
 				tax_code: ht.tax_code,
 				tax_rate: ht.tax_rate,
+				base_type: ht.base_type,
 				tax_base: ht.tax_base,
 				tax_value: ht.tax_value,
 				created_by: userId ?? null,
@@ -373,6 +399,8 @@ export class InvoiceService {
 					sri_tax_code: t.sri_tax_code,
 					tax_code: t.tax_code,
 					tax_rate: t.tax_rate,
+					base_type: t.base_type,
+					tax_units: t.tax_units,
 					tax_base: t.tax_base,
 					tax_value: t.tax_value,
 					created_by: userId ?? null,

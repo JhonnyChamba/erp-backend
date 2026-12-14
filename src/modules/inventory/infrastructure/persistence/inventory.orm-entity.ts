@@ -1,5 +1,6 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, Index } from 'typeorm';
 import { CompanyOrmEntity } from '../../../company/infrastructure/persistence/company.orm-entity';
+import { TaxOrmEntity } from '../../../configuration/infrastructure/persistence/tax.orm-entity';
 
 /**
  * 1. TABLA DE ÍTEMS / ARTÍCULOS FÍSICOS (tab_inventory_item) - Legado / Compatibilidad
@@ -33,8 +34,15 @@ export class InventoryItemOrmEntity {
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	sale_price: number;
 
-	@Column('numeric', { precision: 5, scale: 2, default: 15 })
-	tax_rate: number;
+	@Column({ type: 'int', nullable: true })
+	vat_tax_id: number | null;
+
+	@ManyToOne(() => TaxOrmEntity, { nullable: true, onDelete: 'SET NULL' })
+	@JoinColumn({ name: 'vat_tax_id' })
+	vat_tax: TaxOrmEntity | null;
+
+	@Column({ type: 'jsonb', default: () => "'[]'" })
+	extra_tax_ids: number[];
 
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	stock_current: number;
@@ -94,8 +102,15 @@ export class InventoryServiceOrmEntity {
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	sale_price: number;
 
-	@Column('numeric', { precision: 5, scale: 2, default: 15 })
-	tax_rate: number;
+	@Column({ type: 'int', nullable: true })
+	vat_tax_id: number | null;
+
+	@ManyToOne(() => TaxOrmEntity, { nullable: true, onDelete: 'SET NULL' })
+	@JoinColumn({ name: 'vat_tax_id' })
+	vat_tax: TaxOrmEntity | null;
+
+	@Column({ type: 'jsonb', default: () => "'[]'" })
+	extra_tax_ids: number[];
 
 	@Column({ length: 80, nullable: true })
 	estimated_duration: string;
@@ -152,8 +167,15 @@ export class InventorySubcontractOrmEntity {
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	suggested_price: number;
 
-	@Column('numeric', { precision: 5, scale: 2, default: 15 })
-	tax_rate: number;
+	@Column({ type: 'int', nullable: true })
+	vat_tax_id: number | null;
+
+	@ManyToOne(() => TaxOrmEntity, { nullable: true, onDelete: 'SET NULL' })
+	@JoinColumn({ name: 'vat_tax_id' })
+	vat_tax: TaxOrmEntity | null;
+
+	@Column({ type: 'jsonb', default: () => "'[]'" })
+	extra_tax_ids: number[];
 
 	@Column({ default: false })
 	includes_materials: boolean;
@@ -326,8 +348,15 @@ export class ItemOrmEntity {
 	@Column('numeric', { precision: 18, scale: 6, default: 0 })
 	purchase_price: number;
 
-	@Column('numeric', { precision: 5, scale: 2, default: 15 })
-	tax_rate: number;
+	@Column({ type: 'int', nullable: true })
+	vat_tax_id: number | null;
+
+	@ManyToOne(() => TaxOrmEntity, { nullable: true, onDelete: 'SET NULL' })
+	@JoinColumn({ name: 'vat_tax_id' })
+	vat_tax: TaxOrmEntity | null;
+
+	@Column({ type: 'jsonb', default: () => "'[]'" })
+	extra_tax_ids: number[];
 
 	@Column({ default: true })
 	ind_active: boolean;

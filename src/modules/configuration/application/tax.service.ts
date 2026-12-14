@@ -32,13 +32,13 @@ export class TaxService {
 
 	async getDefaultVatRate(): Promise<number> {
 		const def = await this.taxRepo.findOne({
-			where: { is_default: true, status: 'ACTIVO', deleted: false },
+			where: { sri_tax_code: '2', is_default: true, status: 'ACTIVO', deleted: false },
 			order: { id: 'ASC' },
 		});
 		if (def) return Number(def.percentage || 0);
 
 		const fallback = await this.taxRepo.findOne({
-			where: { type: 'IVA', status: 'ACTIVO', deleted: false },
+			where: { sri_tax_code: '2', status: 'ACTIVO', deleted: false },
 			order: { percentage: 'DESC', id: 'ASC' },
 		});
 		return fallback ? Number(fallback.percentage || 0) : 0;
@@ -73,22 +73,25 @@ export class TaxService {
 			throw new ConflictException(`Ya existe un impuesto ${type} con código SRI "${sriPctCode}".`);
 		}
 
+		const sriTaxCode = dto.sri_tax_code.trim();
 		if (dto.is_default) {
-			await this.taxRepo.update({ deleted: false }, { is_default: false });
+			await this.taxRepo.update({ sri_tax_code: sriTaxCode, deleted: false }, { is_default: false });
 		}
 
 		const entity = this.taxRepo.create({
 			code,
 			type,
-			sri_tax_code: dto.sri_tax_code.trim(),
+			sri_tax_code: sriTaxCode,
 			sri_percentage_code: sriPctCode,
 			description: dto.description.trim(),
 			percentage: Number(dto.percentage ?? 0),
 			calculation_method: dto.calculation_method || 'PERCENTAGE',
 			unit_amount: Number(dto.unit_amount ?? 0),
+			base_type: dto.base_type || 'MONETARY',
 			applies_to_vat_base: Boolean(dto.applies_to_vat_base ?? false),
 			receives_prior_tax_base: Boolean(dto.receives_prior_tax_base ?? false),
 			calculation_order: Number(dto.calculation_order ?? 20),
+			verified: dto.verified ?? true,
 			status: dto.status || 'ACTIVO',
 			is_default: Boolean(dto.is_default),
 			deleted: false,
@@ -120,21 +123,24 @@ export class TaxService {
 			}
 		}
 
+		const targetSriTaxCode = dto.sri_tax_code !== undefined ? dto.sri_tax_code.trim() : tax.sri_tax_code;
 		if (dto.is_default) {
-			await this.taxRepo.update({ deleted: false }, { is_default: false });
+			await this.taxRepo.update({ sri_tax_code: targetSriTaxCode, deleted: false }, { is_default: false });
 		}
 
 		tax.code = nextCode;
 		tax.type = nextType;
 		tax.sri_percentage_code = nextSriPct;
-		if (dto.sri_tax_code !== undefined) tax.sri_tax_code = dto.sri_tax_code.trim();
+		tax.sri_tax_code = targetSriTaxCode;
 		if (dto.description !== undefined) tax.description = dto.description.trim();
 		if (dto.percentage !== undefined) tax.percentage = Number(dto.percentage);
 		if (dto.calculation_method !== undefined) tax.calculation_method = dto.calculation_method;
 		if (dto.unit_amount !== undefined) tax.unit_amount = Number(dto.unit_amount);
+		if (dto.base_type !== undefined) tax.base_type = dto.base_type;
 		if (dto.applies_to_vat_base !== undefined) tax.applies_to_vat_base = Boolean(dto.applies_to_vat_base);
 		if (dto.receives_prior_tax_base !== undefined) tax.receives_prior_tax_base = Boolean(dto.receives_prior_tax_base);
 		if (dto.calculation_order !== undefined) tax.calculation_order = Number(dto.calculation_order);
+		if (dto.verified !== undefined) tax.verified = Boolean(dto.verified);
 		if (dto.status !== undefined) tax.status = dto.status;
 		if (dto.is_default !== undefined) tax.is_default = Boolean(dto.is_default);
 		if (userId) tax.updated_by = userId;

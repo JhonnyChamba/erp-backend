@@ -254,6 +254,12 @@ export class InvoiceDetailTaxOrmEntity {
 	@Column('numeric', { precision: 10, scale: 4, default: 0 })
 	tax_rate: number;
 
+	@Column({ length: 20, default: 'MONETARY' })
+	base_type: string;
+
+	@Column('numeric', { precision: 12, scale: 4, nullable: true })
+	tax_units: number | null;
+
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	tax_base: number;
 
@@ -313,6 +319,9 @@ export class InvoiceTaxOrmEntity {
 
 	@Column('numeric', { precision: 10, scale: 4, default: 0 })
 	tax_rate: number;
+
+	@Column({ length: 20, default: 'MONETARY' })
+	base_type: string;
 
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	tax_base: number;

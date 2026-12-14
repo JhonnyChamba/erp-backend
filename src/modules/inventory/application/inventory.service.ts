@@ -57,9 +57,45 @@ export class InventoryService {
 		private readonly taxService?: TaxService,
 	) {}
 
-	private async getDefaultTaxRate(): Promise<number> {
-		if (!this.taxService) return 15;
-		return this.taxService.getDefaultVatRate();
+	private async resolveInventoryTaxes(
+		vatTaxIdInput?: number | null,
+		extraTaxIdsInput?: number[],
+	): Promise<{ vat_tax_id: number | null; extra_tax_ids: number[] }> {
+		const vatTaxId =
+			vatTaxIdInput !== undefined && vatTaxIdInput !== null && Number(vatTaxIdInput) > 0
+				? Number(vatTaxIdInput)
+				: null;
+		const extraTaxIds = Array.isArray(extraTaxIdsInput)
+			? Array.from(new Set(extraTaxIdsInput.map(Number).filter((id) => Number.isFinite(id) && id > 0)))
+			: [];
+
+		if (this.taxService) {
+			const idsToCheck = [...(vatTaxId ? [vatTaxId] : []), ...extraTaxIds];
+			if (idsToCheck.length > 0) {
+				const rows = await this.taxService.findEnabledByIds(idsToCheck);
+				const byId = new Map(rows.map((r) => [r.id, r]));
+				if (vatTaxId) {
+					const vat = byId.get(vatTaxId);
+					if (!vat) {
+						throw new BadRequestException(`El impuesto IVA ID ${vatTaxId} no existe o está inactivo.`);
+					}
+					if (String(vat.sri_tax_code) !== '2') {
+						throw new BadRequestException(`El impuesto "${vat.description}" no corresponde a IVA (código SRI '2').`);
+					}
+				}
+				for (const eid of extraTaxIds) {
+					const extra = byId.get(eid);
+					if (!extra) {
+						throw new BadRequestException(`El impuesto adicional ID ${eid} no existe o está inactivo.`);
+					}
+					if (String(extra.sri_tax_code) === '2') {
+						throw new BadRequestException(`El impuesto "${extra.description}" es IVA; debe asignarse como vat_tax_id.`);
+					}
+				}
+			}
+		}
+
+		return { vat_tax_id: vatTaxId, extra_tax_ids: extraTaxIds };
 	}
 
 	private async generateNextCode(
@@ -106,7 +142,7 @@ export class InventoryService {
 	async listItems(companyId: number) {
 		const rows = await this.itemRepo.find({
 			where: { company: { id: companyId }, deleted: false },
-			relations: ['company'],
+			relations: ['company', 'vat_tax'],
 			order: { id: 'DESC' },
 		});
 		return rows.map((r) => this.mapItem(r));
@@ -127,6 +163,11 @@ export class InventoryService {
 		}
 		const requestedWarehouseId = (dto.warehouse_id ?? dto.warehouseId) ? Number(dto.warehouse_id ?? dto.warehouseId) : undefined;
 
+		const resolvedTaxes = await this.resolveInventoryTaxes(
+			dto.vat_tax_id ?? dto.vatTaxId,
+			dto.extra_tax_ids ?? dto.extraTaxIds,
+		);
+
 		// Artículo, espejo en el catálogo unificado y stock inicial se confirman o se revierten juntos.
 		return this.dataSource.transaction(async (manager) => {
 			const entity = manager.create(InventoryItemOrmEntity, {
@@ -138,7 +179,8 @@ export class InventoryService {
 				unit_measure: dto.unit_measure || dto.unit || 'UND',
 				cost_price: Number(dto.cost_price ?? dto.costPrice ?? 0),
 				sale_price: Number(dto.sale_price ?? dto.salePrice ?? 0),
-				tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? (await this.getDefaultTaxRate())),
+				vat_tax_id: resolvedTaxes.vat_tax_id,
+				extra_tax_ids: resolvedTaxes.extra_tax_ids,
 				// El stock no se escribe directo: lo fija el movimiento de apertura (saldo + kardex) más abajo.
 				stock_current: 0,
 				stock_min: Number(dto.stock_min ?? dto.stockMin ?? 0),
@@ -171,7 +213,7 @@ export class InventoryService {
 				);
 			}
 
-			const fresh = await manager.findOne(InventoryItemOrmEntity, { where: { id: saved.id } });
+			const fresh = await manager.findOne(InventoryItemOrmEntity, { where: { id: saved.id }, relations: ['company', 'vat_tax'] });
 			return this.mapItem(fresh || saved, companyId);
 		});
 	}
@@ -201,8 +243,16 @@ export class InventoryService {
 			if (costPrice !== undefined) existing.cost_price = Number(costPrice);
 			const salePrice = dto.sale_price ?? dto.salePrice;
 			if (salePrice !== undefined) existing.sale_price = Number(salePrice);
-			const taxRate = dto.tax_rate ?? dto.taxRate;
-			if (taxRate !== undefined) existing.tax_rate = Number(taxRate);
+			const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
+			const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
+			if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+				const resolvedTaxes = await this.resolveInventoryTaxes(
+					nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
+					nextExtraInput !== undefined ? nextExtraInput : existing.extra_tax_ids,
+				);
+				existing.vat_tax_id = resolvedTaxes.vat_tax_id;
+				existing.extra_tax_ids = resolvedTaxes.extra_tax_ids;
+			}
 			// stock_current no se asigna aquí: un cambio de stock se registra como movimiento de ajuste más abajo.
 			const stockCurrent = dto.stock_current ?? dto.stockCurrent;
 			const stockMin = dto.stock_min ?? dto.stockMin;
@@ -256,7 +306,7 @@ export class InventoryService {
 				]);
 			}
 
-			const fresh = await manager.findOne(InventoryItemOrmEntity, { where: { id: saved.id }, relations: ['company'] });
+			const fresh = await manager.findOne(InventoryItemOrmEntity, { where: { id: saved.id }, relations: ['company', 'vat_tax'] });
 			return this.mapItem(fresh || saved, companyId);
 		});
 	}
@@ -299,9 +349,9 @@ export class InventoryService {
 		const rows = await manager.query(`
 			INSERT INTO tab_items (
 				id, company_id, product_category_id, category_name, code, sku, name, description,
-				item_type, unit_measure, sale_price, purchase_price, tax_rate, ind_active, deleted, created_at, updated_at
+				item_type, unit_measure, sale_price, purchase_price, vat_tax_id, extra_tax_ids, ind_active, deleted, created_at, updated_at
 			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, 'PRODUCT', $9, $10, $11, $12, $13, $14, NOW(), NOW()
+				$1, $2, $3, $4, $5, $6, $7, $8, 'PRODUCT', $9, $10, $11, $12, $13::jsonb, $14, $15, NOW(), NOW()
 			) ON CONFLICT (id) DO UPDATE SET
 				product_category_id = EXCLUDED.product_category_id,
 				category_name = EXCLUDED.category_name,
@@ -311,7 +361,8 @@ export class InventoryService {
 				unit_measure = EXCLUDED.unit_measure,
 				sale_price = EXCLUDED.sale_price,
 				purchase_price = EXCLUDED.purchase_price,
-				tax_rate = EXCLUDED.tax_rate,
+				vat_tax_id = EXCLUDED.vat_tax_id,
+				extra_tax_ids = EXCLUDED.extra_tax_ids,
 				ind_active = EXCLUDED.ind_active,
 				deleted = EXCLUDED.deleted,
 				updated_at = NOW()
@@ -331,7 +382,8 @@ export class InventoryService {
 			legacyItem.unit_measure || 'UND',
 			Number(legacyItem.sale_price || 0),
 			Number(legacyItem.cost_price || 0),
-			Number(legacyItem.tax_rate ?? 15),
+			legacyItem.vat_tax_id ?? null,
+			JSON.stringify(Array.isArray(legacyItem.extra_tax_ids) ? legacyItem.extra_tax_ids : []),
 			legacyItem.enabled !== false,
 			legacyItem.deleted || false,
 		]);
@@ -360,8 +412,12 @@ export class InventoryService {
 			cost_price: Number(r.cost_price || 0),
 			salePrice: Number(r.sale_price || 0),
 			sale_price: Number(r.sale_price || 0),
-			taxRate: Number(r.tax_rate ?? 15),
-			tax_rate: Number(r.tax_rate ?? 15),
+			vat_tax_id: r.vat_tax_id ?? null,
+			vatTaxId: r.vat_tax_id ?? null,
+			extra_tax_ids: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			extraTaxIds: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			taxRate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
+			tax_rate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			stockCurrent: Number(r.stock_current || 0),
 			stock_current: Number(r.stock_current || 0),
 			stockMin: Number(r.stock_min || 0),
@@ -383,7 +439,7 @@ export class InventoryService {
 	async listServices(companyId: number) {
 		const rows = await this.serviceRepo.find({
 			where: { company: { id: companyId }, deleted: false },
-			relations: ['company'],
+			relations: ['company', 'vat_tax'],
 			order: { id: 'DESC' },
 		});
 		return rows.map((r) => this.mapService(r));
@@ -391,6 +447,10 @@ export class InventoryService {
 
 	async createService(dto: CreateInventoryServiceDto, companyId: number, userId?: number) {
 		const nextCode = dto.code?.trim() || (await this.generateNextCode(this.serviceRepo, companyId, 'SRV-'));
+		const resolvedTaxes = await this.resolveInventoryTaxes(
+			dto.vat_tax_id ?? dto.vatTaxId,
+			dto.extra_tax_ids ?? dto.extraTaxIds,
+		);
 		const entity = this.serviceRepo.create({
 			code: nextCode,
 			name: dto.name,
@@ -398,7 +458,8 @@ export class InventoryService {
 			billing_unit: dto.billing_unit || dto.unit || 'SERV',
 			base_cost: Number(dto.base_cost ?? dto.costPrice ?? 0),
 			sale_price: Number(dto.sale_price ?? dto.salePrice ?? 0),
-			tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? (await this.getDefaultTaxRate())),
+			vat_tax_id: resolvedTaxes.vat_tax_id,
+			extra_tax_ids: resolvedTaxes.extra_tax_ids,
 			estimated_duration: dto.estimated_duration || dto.estimatedDuration || 'Según alcance',
 			description: dto.description || '',
 			enabled: dto.enabled ?? dto.status ?? true,
@@ -407,7 +468,8 @@ export class InventoryService {
 			created_by: userId,
 		});
 		const saved = await this.serviceRepo.save(entity);
-		return this.mapService(saved, companyId);
+		const fresh = await this.serviceRepo.findOne({ where: { id: saved.id }, relations: ['company', 'vat_tax'] });
+		return this.mapService(fresh || saved, companyId);
 	}
 
 	async updateService(id: number, companyId: number, dto: UpdateInventoryServiceDto) {
@@ -424,8 +486,16 @@ export class InventoryService {
 		if (baseCost !== undefined) existing.base_cost = Number(baseCost);
 		const salePrice = dto.sale_price ?? dto.salePrice;
 		if (salePrice !== undefined) existing.sale_price = Number(salePrice);
-		const taxRate = dto.tax_rate ?? dto.taxRate;
-		if (taxRate !== undefined) existing.tax_rate = Number(taxRate);
+		const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
+		const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
+		if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+			const resolvedTaxes = await this.resolveInventoryTaxes(
+				nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
+				nextExtraInput !== undefined ? nextExtraInput : existing.extra_tax_ids,
+			);
+			existing.vat_tax_id = resolvedTaxes.vat_tax_id;
+			existing.extra_tax_ids = resolvedTaxes.extra_tax_ids;
+		}
 		existing.estimated_duration = dto.estimated_duration ?? dto.estimatedDuration ?? existing.estimated_duration;
 		existing.description = dto.description ?? existing.description;
 		const statusVal = dto.enabled ?? dto.status;
@@ -454,8 +524,12 @@ export class InventoryService {
 			base_cost: Number(r.base_cost || 0),
 			salePrice: Number(r.sale_price || 0),
 			sale_price: Number(r.sale_price || 0),
-			taxRate: Number(r.tax_rate ?? 15),
-			tax_rate: Number(r.tax_rate ?? 15),
+			vat_tax_id: r.vat_tax_id ?? null,
+			vatTaxId: r.vat_tax_id ?? null,
+			extra_tax_ids: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			extraTaxIds: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			taxRate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
+			tax_rate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			estimatedDuration: r.estimated_duration || '',
 			estimated_duration: r.estimated_duration || '',
 			description: r.description || '',
@@ -471,7 +545,7 @@ export class InventoryService {
 	async listSubcontracts(companyId: number) {
 		const rows = await this.subcontractRepo.find({
 			where: { company: { id: companyId }, deleted: false },
-			relations: ['company'],
+			relations: ['company', 'vat_tax'],
 			order: { id: 'DESC' },
 		});
 		return rows.map((r) => this.mapSubcontract(r));
@@ -479,6 +553,10 @@ export class InventoryService {
 
 	async createSubcontract(dto: CreateInventorySubcontractDto, companyId: number, userId?: number) {
 		const nextCode = dto.code?.trim() || (await this.generateNextCode(this.subcontractRepo, companyId, 'MO-'));
+		const resolvedTaxes = await this.resolveInventoryTaxes(
+			dto.vat_tax_id ?? dto.vatTaxId,
+			dto.extra_tax_ids ?? dto.extraTaxIds,
+		);
 		const entity = this.subcontractRepo.create({
 			code: nextCode,
 			name: dto.name,
@@ -488,7 +566,8 @@ export class InventoryService {
 			unit_measure: dto.unit_measure || dto.unit || 'HORA_HOMBRE',
 			unit_cost: Number(dto.unit_cost ?? dto.unitCost ?? 0),
 			suggested_price: Number(dto.suggested_price ?? dto.suggestedPrice ?? 0),
-			tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? (await this.getDefaultTaxRate())),
+			vat_tax_id: resolvedTaxes.vat_tax_id,
+			extra_tax_ids: resolvedTaxes.extra_tax_ids,
 			includes_materials: Boolean(dto.includes_materials ?? dto.includesMaterials),
 			description: dto.description || '',
 			enabled: dto.enabled ?? dto.status ?? true,
@@ -497,7 +576,8 @@ export class InventoryService {
 			created_by: userId,
 		});
 		const saved = await this.subcontractRepo.save(entity);
-		return this.mapSubcontract(saved, companyId);
+		const fresh = await this.subcontractRepo.findOne({ where: { id: saved.id }, relations: ['company', 'vat_tax'] });
+		return this.mapSubcontract(fresh || saved, companyId);
 	}
 
 	async updateSubcontract(id: number, companyId: number, dto: UpdateInventorySubcontractDto) {
@@ -516,8 +596,16 @@ export class InventoryService {
 		if (unitCost !== undefined) existing.unit_cost = Number(unitCost);
 		const suggestedPrice = dto.suggested_price ?? dto.suggestedPrice;
 		if (suggestedPrice !== undefined) existing.suggested_price = Number(suggestedPrice);
-		const taxRate = dto.tax_rate ?? dto.taxRate;
-		if (taxRate !== undefined) existing.tax_rate = Number(taxRate);
+		const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
+		const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
+		if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+			const resolvedTaxes = await this.resolveInventoryTaxes(
+				nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
+				nextExtraInput !== undefined ? nextExtraInput : existing.extra_tax_ids,
+			);
+			existing.vat_tax_id = resolvedTaxes.vat_tax_id;
+			existing.extra_tax_ids = resolvedTaxes.extra_tax_ids;
+		}
 		const incMat = dto.includes_materials ?? dto.includesMaterials;
 		if (incMat !== undefined) existing.includes_materials = Boolean(incMat);
 		existing.description = dto.description ?? existing.description;
@@ -552,8 +640,12 @@ export class InventoryService {
 			unit_cost: Number(r.unit_cost || 0),
 			suggestedPrice: Number(r.suggested_price || 0),
 			suggested_price: Number(r.suggested_price || 0),
-			taxRate: Number(r.tax_rate ?? 15),
-			tax_rate: Number(r.tax_rate ?? 15),
+			vat_tax_id: r.vat_tax_id ?? null,
+			vatTaxId: r.vat_tax_id ?? null,
+			extra_tax_ids: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			extraTaxIds: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			taxRate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
+			tax_rate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			includesMaterials: Boolean(r.includes_materials),
 			includes_materials: Boolean(r.includes_materials),
 			description: r.description || '',
@@ -1488,6 +1580,7 @@ export class InventoryService {
 		const qb = this.unifiedItemRepo
 			.createQueryBuilder('i')
 			.leftJoinAndSelect('i.category', 'c')
+			.leftJoinAndSelect('i.vat_tax', 'vat_tax')
 			.where('i.company_id = :companyId AND i.deleted = false', { companyId })
 			.orderBy('i.id', 'DESC');
 
@@ -1551,8 +1644,12 @@ export class InventoryService {
 				sale_price: Number(i.sale_price),
 				purchasePrice: Number(i.purchase_price),
 				purchase_price: Number(i.purchase_price),
-				taxRate: Number(i.tax_rate),
-				tax_rate: Number(i.tax_rate),
+				vat_tax_id: i.vat_tax_id ?? null,
+				vatTaxId: i.vat_tax_id ?? null,
+				extra_tax_ids: Array.isArray(i.extra_tax_ids) ? i.extra_tax_ids : [],
+				extraTaxIds: Array.isArray(i.extra_tax_ids) ? i.extra_tax_ids : [],
+				taxRate: i.vat_tax ? Number(i.vat_tax.percentage) : null,
+				tax_rate: i.vat_tax ? Number(i.vat_tax.percentage) : null,
 				stockCurrent: bal.totalStock,
 				stock_current: bal.totalStock,
 				reservedStock: bal.totalReserved,
@@ -1568,7 +1665,7 @@ export class InventoryService {
 	async getUnifiedItemById(id: number, companyId: number) {
 		const item = await this.unifiedItemRepo.findOne({
 			where: { id, company: { id: companyId }, deleted: false },
-			relations: ['category'],
+			relations: ['category', 'vat_tax'],
 		});
 		if (!item) throw new NotFoundException('Concepto no encontrado.');
 
@@ -1592,7 +1689,11 @@ export class InventoryService {
 			unitMeasure: item.unit_measure,
 			salePrice: Number(item.sale_price),
 			purchasePrice: Number(item.purchase_price),
-			taxRate: Number(item.tax_rate),
+			vat_tax_id: item.vat_tax_id ?? null,
+			vatTaxId: item.vat_tax_id ?? null,
+			extra_tax_ids: Array.isArray(item.extra_tax_ids) ? item.extra_tax_ids : [],
+			extraTaxIds: Array.isArray(item.extra_tax_ids) ? item.extra_tax_ids : [],
+			taxRate: item.vat_tax ? Number(item.vat_tax.percentage) : null,
 			indActive: item.ind_active,
 			status: item.ind_active,
 			stockInfo,
@@ -1639,7 +1740,8 @@ export class InventoryService {
 				unit_measure: dto.unit_measure || (itemType === 'SERVICE' ? 'SERV' : itemType === 'LABOR' ? 'HORA' : 'UND'),
 				sale_price: Number(dto.sale_price || 0),
 				purchase_price: Number(dto.purchase_price || 0),
-				tax_rate: Number(dto.tax_rate ?? (await this.getDefaultTaxRate())),
+				vat_tax_id: dto.vat_tax_id ?? null,
+				extra_tax_ids: Array.isArray(dto.extra_tax_ids) ? dto.extra_tax_ids : [],
 				ind_active: dto.ind_active !== false,
 				deleted: false,
 			});
@@ -1706,7 +1808,8 @@ export class InventoryService {
 			if (dto.unit_measure) existing.unit_measure = dto.unit_measure;
 			if (dto.sale_price !== undefined) existing.sale_price = Number(dto.sale_price);
 			if (dto.purchase_price !== undefined) existing.purchase_price = Number(dto.purchase_price);
-			if (dto.tax_rate !== undefined) existing.tax_rate = Number(dto.tax_rate);
+			if (dto.vat_tax_id !== undefined) existing.vat_tax_id = dto.vat_tax_id;
+			if (dto.extra_tax_ids !== undefined) existing.extra_tax_ids = dto.extra_tax_ids;
 			if (dto.ind_active !== undefined) existing.ind_active = dto.ind_active;
 
 			return await manager.save(ItemOrmEntity, existing);
