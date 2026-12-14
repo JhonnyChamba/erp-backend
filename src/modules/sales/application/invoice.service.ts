@@ -190,14 +190,14 @@ export class InvoiceService {
 			}
 		}
 
-		// Validar catálogo de impuestos y preparar entradas para el servicio de cálculo único
+		// Validar catálogo de impuestos (tab_taxes de la empresa) y preparar entradas para el servicio de cálculo único
 		const allRequestedTaxIds = Array.from(
-			new Set(dto.details.flatMap((d) => (Array.isArray(d.tax_catalog_ids) ? d.tax_catalog_ids.map(Number) : []))),
+			new Set(dto.details.flatMap((d) => (Array.isArray(d.tax_ids) ? d.tax_ids.map(Number) : []))),
 		);
 		if (allRequestedTaxIds.length === 0) {
-			throw new BadRequestException('Cada línea de la factura debe tener al menos un impuesto del catálogo.');
+			throw new BadRequestException('Cada línea de la factura debe tener al menos un impuesto de tab_taxes.');
 		}
-		const catalogRows = await this.taxService.findEnabledByIds(allRequestedTaxIds);
+		const catalogRows = await this.taxService.findEnabledForCompanyByIds(allRequestedTaxIds, companyId);
 		const catalogById = new Map(catalogRows.map((c) => [c.id, c]));
 
 		const calculationInputs = dto.details.map((d) => {
@@ -221,9 +221,9 @@ export class InvoiceService {
 				throw new BadRequestException(`Las unidades tributables de "${d.description}" deben ser mayores a 0.`);
 			}
 
-			const ids = Array.isArray(d.tax_catalog_ids) ? d.tax_catalog_ids.map(Number) : [];
+			const ids = Array.isArray(d.tax_ids) ? d.tax_ids.map(Number) : [];
 			if (ids.length === 0) {
-				throw new BadRequestException(`La línea "${d.description}" debe tener al menos un impuesto del catálogo.`);
+				throw new BadRequestException(`La línea "${d.description}" debe tener al menos un impuesto.`);
 			}
 			const appliedTaxes = ids.map((id) => {
 				const found = catalogById.get(id);
@@ -234,10 +234,9 @@ export class InvoiceService {
 					id: found.id,
 					type: found.type,
 					sri_tax_code: found.sri_tax_code,
-					sri_percentage_code: found.code,
-					name: found.name || found.description,
+					sri_percentage_code: found.sri_percentage_code,
 					description: found.description,
-					rate: Number(found.percentage),
+					percentage: Number(found.percentage),
 					calculation_method: found.calculation_method,
 					unit_amount: Number(found.unit_amount),
 					applies_to_vat_base: Boolean(found.applies_to_vat_base),
@@ -309,6 +308,7 @@ export class InvoiceService {
 		const headerTaxEntities = taxCalc.header_taxes.map((ht) =>
 			headerTaxRepo.create({
 				company_id: companyId,
+				tax_id: ht.tax_id,
 				type: ht.type,
 				description: ht.description,
 				sri_tax_code: ht.sri_tax_code,
@@ -367,7 +367,7 @@ export class InvoiceService {
 					company_id: companyId,
 					invoice_id: saved.id,
 					invoice_detail_id: savedDetail.id,
-					tax_catalog_id: t.tax_catalog_id,
+					tax_id: t.tax_id,
 					type: t.type,
 					description: t.description,
 					sri_tax_code: t.sri_tax_code,

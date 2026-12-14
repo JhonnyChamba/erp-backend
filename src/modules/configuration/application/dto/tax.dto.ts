@@ -4,6 +4,10 @@ import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min
 export class CreateTaxDto {
 	@IsString()
 	@IsNotEmpty()
+	code: string;
+
+	@IsString()
+	@IsNotEmpty()
 	type: string;
 
 	@IsString()
@@ -12,11 +16,7 @@ export class CreateTaxDto {
 
 	@IsString()
 	@IsNotEmpty()
-	code: string;
-
-	@IsString()
-	@IsNotEmpty()
-	name: string;
+	sri_percentage_code: string;
 
 	@IsString()
 	@IsNotEmpty()
@@ -65,6 +65,10 @@ export class CreateTaxDto {
 export class UpdateTaxDto {
 	@IsString()
 	@IsOptional()
+	code?: string;
+
+	@IsString()
+	@IsOptional()
 	type?: string;
 
 	@IsString()
@@ -73,11 +77,7 @@ export class UpdateTaxDto {
 
 	@IsString()
 	@IsOptional()
-	code?: string;
-
-	@IsString()
-	@IsOptional()
-	name?: string;
+	sri_percentage_code?: string;
 
 	@IsString()
 	@IsOptional()

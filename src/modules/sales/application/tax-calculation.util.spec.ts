@@ -1,14 +1,13 @@
-import { calculateInvoiceTaxes, TaxCatalogRule } from './tax-calculation.util';
+import { calculateInvoiceTaxes, TaxRuleInput } from './tax-calculation.util';
 import { buildInvoiceXml } from './sri-xml.builder';
 
-const IVA_15: TaxCatalogRule = {
+const IVA_15: TaxRuleInput = {
 	id: 4,
 	type: 'IVA',
 	sri_tax_code: '2',
 	sri_percentage_code: '4',
-	name: 'IVA 15%',
 	description: 'IVA 15%',
-	rate: 15,
+	percentage: 15,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
 	applies_to_vat_base: false,
@@ -16,14 +15,13 @@ const IVA_15: TaxCatalogRule = {
 	calculation_order: 20,
 };
 
-const IVA_5: TaxCatalogRule = {
+const IVA_5: TaxRuleInput = {
 	id: 5,
 	type: 'IVA',
 	sri_tax_code: '2',
 	sri_percentage_code: '5',
-	name: 'IVA 5%',
 	description: 'IVA 5%',
-	rate: 5,
+	percentage: 5,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
 	applies_to_vat_base: false,
@@ -31,14 +29,13 @@ const IVA_5: TaxCatalogRule = {
 	calculation_order: 20,
 };
 
-const IVA_0: TaxCatalogRule = {
+const IVA_0: TaxRuleInput = {
 	id: 1,
 	type: 'IVA',
 	sri_tax_code: '2',
 	sri_percentage_code: '0',
-	name: 'IVA 0%',
 	description: 'IVA 0%',
-	rate: 0,
+	percentage: 0,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
 	applies_to_vat_base: false,
@@ -46,14 +43,13 @@ const IVA_0: TaxCatalogRule = {
 	calculation_order: 20,
 };
 
-const IVA_NO_OBJETO: TaxCatalogRule = {
+const IVA_NO_OBJETO: TaxRuleInput = {
 	id: 6,
 	type: 'IVA',
 	sri_tax_code: '2',
 	sri_percentage_code: '6',
-	name: 'No Objeto de IVA',
 	description: 'No Objeto de IVA',
-	rate: 0,
+	percentage: 0,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
 	applies_to_vat_base: false,
@@ -61,14 +57,13 @@ const IVA_NO_OBJETO: TaxCatalogRule = {
 	calculation_order: 20,
 };
 
-const IVA_EXENTO: TaxCatalogRule = {
+const IVA_EXENTO: TaxRuleInput = {
 	id: 7,
 	type: 'IVA',
 	sri_tax_code: '2',
 	sri_percentage_code: '7',
-	name: 'Exento de IVA',
 	description: 'Exento de IVA',
-	rate: 0,
+	percentage: 0,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
 	applies_to_vat_base: false,
@@ -76,14 +71,13 @@ const IVA_EXENTO: TaxCatalogRule = {
 	calculation_order: 20,
 };
 
-const ICE_BEBIDAS_10: TaxCatalogRule = {
+const ICE_BEBIDAS_10: TaxRuleInput = {
 	id: 14,
 	type: 'ICE',
 	sri_tax_code: '3',
 	sri_percentage_code: '3051',
-	name: 'ICE Bebidas Azucaradas',
 	description: 'ICE Bebidas Azucaradas',
-	rate: 10,
+	percentage: 10,
 	calculation_method: 'PERCENTAGE',
 	unit_amount: 0,
 	applies_to_vat_base: true,
@@ -91,14 +85,13 @@ const ICE_BEBIDAS_10: TaxCatalogRule = {
 	calculation_order: 10,
 };
 
-const ICE_FUNDAS: TaxCatalogRule = {
+const ICE_FUNDAS: TaxRuleInput = {
 	id: 18,
 	type: 'ICE',
 	sri_tax_code: '3',
 	sri_percentage_code: '3680',
-	name: 'ICE Fundas Plásticas',
 	description: 'ICE Fundas Plásticas',
-	rate: 0,
+	percentage: 0,
 	calculation_method: 'SPECIFIC_PER_UNIT',
 	unit_amount: 0.08,
 	applies_to_vat_base: true,
@@ -106,14 +99,13 @@ const ICE_FUNDAS: TaxCatalogRule = {
 	calculation_order: 10,
 };
 
-const IRBPNR: TaxCatalogRule = {
+const IRBPNR: TaxRuleInput = {
 	id: 19,
 	type: 'IRBPNR',
 	sri_tax_code: '5',
 	sri_percentage_code: '5001',
-	name: 'IRBPNR',
 	description: 'IRBPNR',
-	rate: 0,
+	percentage: 0,
 	calculation_method: 'SPECIFIC_PER_UNIT',
 	unit_amount: 0.02,
 	applies_to_vat_base: false,
@@ -265,14 +257,13 @@ describe('tax-calculation.util & buildInvoiceXml', () => {
 	});
 
 	it('soporta un impuesto dinámico nuevo (ej. IVA 7% ficticio) en cálculo y XML sin tocar código', () => {
-		const INVENTED_IVA_7: TaxCatalogRule = {
+		const INVENTED_IVA_7: TaxRuleInput = {
 			id: 999,
 			type: 'IVA',
 			sri_tax_code: '2',
 			sri_percentage_code: '99',
-			name: 'IVA 7% Ficticio',
 			description: 'IVA 7%',
-			rate: 7,
+			percentage: 7,
 			calculation_method: 'PERCENTAGE',
 			unit_amount: 0,
 			applies_to_vat_base: false,

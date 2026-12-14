@@ -62,11 +62,11 @@ export class CreateInvoiceDetailDto {
 	@IsOptional()
 	tax_units?: number;
 
-	@IsArray({ message: 'tax_catalog_ids debe ser un arreglo de IDs de impuestos.' })
-	@ArrayNotEmpty({ message: 'Cada línea debe tener al menos un impuesto del catálogo.' })
+	@IsArray({ message: 'tax_ids debe ser un arreglo de IDs de impuestos.' })
+	@ArrayNotEmpty({ message: 'Cada línea debe tener al menos un impuesto de tab_taxes.' })
 	@Type(() => Number)
-	@IsInt({ each: true, message: 'Cada tax_catalog_id debe ser un entero.' })
-	tax_catalog_ids: number[];
+	@IsInt({ each: true, message: 'Cada tax_id debe ser un entero.' })
+	tax_ids: number[];
 }
 
 export class CreateInvoiceDto {

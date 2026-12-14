@@ -9,6 +9,7 @@ import {
 	Index,
 } from 'typeorm';
 import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
+import { TaxOrmEntity } from 'src/modules/configuration/infrastructure/persistence/tax.orm-entity';
 
 // El número de factura es único POR EMPRESA (dos empresas pueden tener 001-001-000000001).
 @Index(['company', 'invoice_number'], { unique: true })
@@ -230,12 +231,16 @@ export class InvoiceDetailTaxOrmEntity {
 	invoice_detail: InvoiceDetailOrmEntity;
 
 	@Column({ type: 'int', nullable: true })
-	tax_catalog_id: number | null;
+	tax_id: number | null;
+
+	@ManyToOne(() => TaxOrmEntity, { nullable: true, onDelete: 'SET NULL' })
+	@JoinColumn({ name: 'tax_id' })
+	tax: TaxOrmEntity | null;
 
 	@Column({ length: 30 })
 	type: string;
 
-	@Column({ length: 200 })
+	@Column({ length: 250 })
 	description: string;
 
 	// Código de impuesto Tabla 16 SRI ('2', '3', '5', etc.)
@@ -287,10 +292,17 @@ export class InvoiceTaxOrmEntity {
 	@JoinColumn({ name: 'invoice_id' })
 	invoice: InvoiceOrmEntity;
 
+	@Column({ type: 'int', nullable: true })
+	tax_id: number | null;
+
+	@ManyToOne(() => TaxOrmEntity, { nullable: true, onDelete: 'SET NULL' })
+	@JoinColumn({ name: 'tax_id' })
+	tax: TaxOrmEntity | null;
+
 	@Column({ length: 30 })
 	type: string;
 
-	@Column({ length: 200 })
+	@Column({ length: 250 })
 	description: string;
 
 	@Column({ length: 10 })

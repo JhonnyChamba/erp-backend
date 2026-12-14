@@ -1,11 +1,10 @@
-export interface TaxCatalogRule {
+export interface TaxRuleInput {
 	id: number;
 	type: string;
 	sri_tax_code: string;
 	sri_percentage_code: string;
-	name: string;
 	description: string;
-	rate: number;
+	percentage: number;
 	calculation_method: 'PERCENTAGE' | 'SPECIFIC_PER_UNIT' | string;
 	unit_amount: number;
 	applies_to_vat_base: boolean;
@@ -18,11 +17,11 @@ export interface InvoiceLineTaxInput {
 	unit_price: number;
 	discount?: number;
 	tax_units?: number | null;
-	applied_taxes: TaxCatalogRule[];
+	applied_taxes: TaxRuleInput[];
 }
 
 export interface CalculatedDetailTax {
-	tax_catalog_id: number;
+	tax_id: number;
 	type: string;
 	description: string;
 	sri_tax_code: string;
@@ -41,6 +40,7 @@ export interface CalculatedInvoiceLine {
 }
 
 export interface CalculatedHeaderTax {
+	tax_id: number;
 	type: string;
 	description: string;
 	sri_tax_code: string;
@@ -70,7 +70,6 @@ export function calculateInvoiceLineTaxes(line: InvoiceLineTaxInput): Calculated
 	const unitPrice = Number(line.unit_price || 0);
 	const discount = Number(line.discount || 0);
 
-	// Se conserva el subtotal sin redondeo intermedio para mantener equivalencia exacta en IVA 15 %.
 	const rawSubtotal = Math.max(0, qty * unitPrice - discount);
 	const subtotal = round2(rawSubtotal);
 
@@ -95,7 +94,7 @@ export function calculateInvoiceLineTaxes(line: InvoiceLineTaxInput): Calculated
 			taxValue = round2(baseRaw * taxRate);
 		} else {
 			baseRaw = rule.receives_prior_tax_base ? rawSubtotal + extraVatBase : rawSubtotal;
-			taxRate = Number(rule.rate || 0);
+			taxRate = Number(rule.percentage || 0);
 			taxValue = round2((baseRaw * taxRate) / 100);
 		}
 
@@ -105,7 +104,7 @@ export function calculateInvoiceLineTaxes(line: InvoiceLineTaxInput): Calculated
 
 		lineTaxTotal += taxValue;
 		taxes.push({
-			tax_catalog_id: rule.id,
+			tax_id: rule.id,
 			type: rule.type,
 			description: rule.description,
 			sri_tax_code: rule.sri_tax_code,
@@ -136,18 +135,7 @@ export function calculateInvoiceTaxes(lines: InvoiceLineTaxInput[]): CalculatedI
 	let discountSum = 0;
 	let taxSum = 0;
 
-	const headerMap = new Map<
-		string,
-		{
-			type: string;
-			description: string;
-			sri_tax_code: string;
-			tax_code: string;
-			tax_rate: number;
-			tax_base: number;
-			tax_value: number;
-		}
-	>();
+	const headerMap = new Map<string, CalculatedHeaderTax>();
 
 	lines.forEach((input, idx) => {
 		const calc = calculatedLines[idx];
@@ -158,6 +146,7 @@ export function calculateInvoiceTaxes(lines: InvoiceLineTaxInput[]): CalculatedI
 		for (const t of calc.taxes) {
 			const key = `${t.type}|${t.sri_tax_code}|${t.tax_code}|${Number(t.tax_rate).toFixed(4)}`;
 			const cur = headerMap.get(key) || {
+				tax_id: t.tax_id,
 				type: t.type,
 				description: t.description,
 				sri_tax_code: t.sri_tax_code,

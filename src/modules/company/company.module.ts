@@ -17,6 +17,7 @@ import { CompanyRepository } from "./domain/repositories/company.repository";
 import { CompanyController } from "./presentation/company.controller";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { Module } from "@nestjs/common";
+import { ConfigurationModule } from "../configuration/configuration.module";
 
 @Module({
 	imports: [
@@ -34,6 +35,7 @@ import { Module } from "@nestjs/common";
 			DocumentTypeOrmEntity,
 			UserCompanyOrmEntity,
 		]),
+		ConfigurationModule,
 	],
 	controllers: [CompanyController],
 	providers: [

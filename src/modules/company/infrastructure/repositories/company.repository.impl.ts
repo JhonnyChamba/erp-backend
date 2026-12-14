@@ -7,6 +7,7 @@ import { InventoryWarehouseOrmEntity } from 'src/modules/inventory/infrastructur
 import { BranchCompanyOrmEntity } from 'src/modules/branch-company/infrastructure/persistence/branch-company.orm-entity';
 import { EmissionPointOrmEntity, EmissionPointSequenceOrmEntity } from 'src/modules/sales/infrastructure/persistence/emission-point.orm-entity';
 import { DocumentTypeOrmEntity } from 'src/modules/configuration/infrastructure/persistence/document-type.orm-entity';
+import { TaxService } from 'src/modules/configuration/application/tax.service';
 import { UserCompanyOrmEntity } from 'src/modules/user-company/infrastructure/persistence/user-company.orm-entity';
 import { Company } from '../../domain/entities/company.entity';
 import { encryptSecret } from 'src/common/crypto/secret-crypto';
@@ -43,6 +44,7 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 		private readonly docTypeRepo: Repository<DocumentTypeOrmEntity>,
 		@InjectRepository(UserCompanyOrmEntity)
 		private readonly userCompanyRepo: Repository<UserCompanyOrmEntity>,
+		private readonly taxService: TaxService,
 	) { }
 
 	private buildExtraColumns(company: Company): Record<string, any> {
@@ -332,7 +334,10 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 				}
 			}
 
-			// F. Tipos de Identificación SRI por Defecto (Catálogo Global)
+			// F. Impuestos SRI por Defecto (IVA, ICE, IRBPNR en tab_taxes)
+			await this.taxService.ensureDefaultTaxes(companyId);
+
+			// G. Tipos de Identificación SRI por Defecto (Catálogo Global)
 			const defaultDocTypes = [
 				{ code: '05', name: 'Cédula de Identidad', type: 'TODOS' },
 				{ code: '04', name: 'RUC', type: 'TODOS' },
