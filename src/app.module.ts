@@ -27,6 +27,7 @@ import { HumanResourcesModule } from './modules/human-resources/human-resources.
 import { AppointmentsModule } from './modules/appointments/appointments.module';
 import { CampeonatoModule } from './modules/campeonato/campeonato.module';
 import { TechnicalServiceModule } from './modules/technical-service/technical-service.module';
+import { CompanyCleanModule } from './modules/company-clean/company-clean.module';
 
 @Module({
   imports: [
@@ -94,6 +95,7 @@ import { TechnicalServiceModule } from './modules/technical-service/technical-se
     AppointmentsModule,
     CampeonatoModule,
     TechnicalServiceModule,
+    CompanyCleanModule,
   ],
   controllers: [AppController],
   providers: [AppService],

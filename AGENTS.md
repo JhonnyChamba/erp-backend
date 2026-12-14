@@ -56,3 +56,9 @@ src/modules/<modulo>/
    - El repositorio de infraestructura debe implementar `toDomain` y `toOrmEntity` para aislar el modelo de base de datos de la lógica de negocio.
 5. **Verificación de Compilación**:
    - Todo cambio o nuevo módulo debe compilar exitosamente con `npm run build` (`nest build`) sin errores de TypeScript.
+
+---
+
+## 4. Excepción: limpieza de empresa
+- De forma excepcional, y **únicamente** dentro del módulo `src/modules/company-clean/` (restringido a superadministradores mediante `AuthGuard('jwt')` + `SuperAdminGuard`), se permite ejecutar `DELETE` físico en SQL sobre las tablas transaccionales de una empresa dentro de una transacción atómica, dejando auditoría permanente en `tab_company_clean_history`.
+- Ningún otro módulo del ERP está autorizado a usar `DELETE` físico; todos los demás deben seguir aplicando soft delete (`deleted: true, enabled: false`).
