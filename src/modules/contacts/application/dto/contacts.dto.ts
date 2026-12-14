@@ -1,9 +1,10 @@
-import { IsEmail, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export const CONTACT_STATES = ['activo', 'inactivo'];
 export const DOCUMENT_TYPES = ['04', '05', '06', '07'];
 export const PAYMENT_TERMS = ['contado', 'credito_15', 'credito_30', 'credito_60', 'transferencia'];
+export const CONTACT_CATEGORY_TYPES = ['CLIENTE', 'PROVEEDOR', 'VENDEDOR'];
 
 /**
  * Un mismo DTO sirve para crear y para editar: la validación de forma es opcional y el servicio exige los
@@ -37,6 +38,11 @@ class ContactBaseDto {
 	@IsOptional()
 	@IsIn(CONTACT_STATES, { message: "estado debe ser 'activo' o 'inactivo'" })
 	estado?: string;
+
+	@IsOptional()
+	@Type(() => Number)
+	@IsNumber()
+	category_id?: number | null;
 }
 
 export class CustomerDto extends ContactBaseDto {
@@ -99,4 +105,28 @@ export class SellerDto extends ContactBaseDto {
 	@Min(0)
 	@Max(100, { message: 'comision_pct debe estar entre 0 y 100' })
 	comision_pct?: number;
+}
+
+export class ContactCategoryDto {
+	@IsOptional()
+	@IsString()
+	@MaxLength(30)
+	code?: string;
+
+	@IsOptional()
+	@IsString()
+	@MaxLength(120)
+	name?: string;
+
+	@IsOptional()
+	@IsIn(CONTACT_CATEGORY_TYPES, { message: 'category_type debe ser CLIENTE, PROVEEDOR o VENDEDOR' })
+	category_type?: string;
+
+	@IsOptional()
+	@IsString()
+	description?: string;
+
+	@IsOptional()
+	@IsBoolean()
+	status?: boolean;
 }

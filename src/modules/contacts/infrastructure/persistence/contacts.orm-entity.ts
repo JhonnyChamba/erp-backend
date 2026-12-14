@@ -33,6 +33,9 @@ export abstract class ContactBaseOrmEntity {
 	@Column({ length: 10, default: 'activo' })
 	estado: string;
 
+	@Column({ name: 'category_id', nullable: true })
+	category_id: number | null;
+
 	@Column({ default: false })
 	deleted: boolean;
 
@@ -94,4 +97,49 @@ export class SellerOrmEntity extends ContactBaseOrmEntity {
 
 	@Column('numeric', { precision: 5, scale: 2, default: 0 })
 	comision_pct: number;
+}
+
+@Index(['company_id', 'code'], { unique: true, where: '"deleted" = false' })
+@Entity('tab_contact_category')
+export class ContactCategoryOrmEntity {
+	@PrimaryGeneratedColumn()
+	id: number;
+
+	@Column({ name: 'company_id' })
+	company_id: number;
+
+	@ManyToOne(() => CompanyOrmEntity, { nullable: false })
+	@JoinColumn({ name: 'company_id' })
+	company: CompanyOrmEntity;
+
+	@Column({ length: 30 })
+	code: string;
+
+	@Column({ length: 120 })
+	name: string;
+
+	// 'CLIENTE' | 'PROVEEDOR' | 'VENDEDOR'
+	@Column({ length: 20, default: 'CLIENTE' })
+	category_type: string;
+
+	@Column({ type: 'text', default: '' })
+	description: string;
+
+	@Column({ default: true })
+	status: boolean;
+
+	@Column({ default: false })
+	deleted: boolean;
+
+	@Column({ nullable: true })
+	created_by: number;
+
+	@Column({ nullable: true })
+	updated_by: number;
+
+	@CreateDateColumn({ type: 'timestamp' })
+	created_at: Date;
+
+	@UpdateDateColumn({ type: 'timestamp' })
+	updated_at: Date;
 }

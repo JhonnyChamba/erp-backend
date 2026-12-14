@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ContactBaseOrmEntity, CustomerOrmEntity, ProviderOrmEntity, SellerOrmEntity } from '../infrastructure/persistence/contacts.orm-entity';
-import { CustomerDto, ProviderDto, SellerDto } from './dto/contacts.dto';
+import { ContactBaseOrmEntity, ContactCategoryOrmEntity, CustomerOrmEntity, ProviderOrmEntity, SellerOrmEntity } from '../infrastructure/persistence/contacts.orm-entity';
+import { CONTACT_CATEGORY_TYPES, ContactCategoryDto, CustomerDto, ProviderDto, SellerDto } from './dto/contacts.dto';
 
 export type ContactKind = 'customer' | 'provider' | 'seller';
+export type ContactCategoryType = 'CLIENTE' | 'PROVEEDOR' | 'VENDEDOR';
 
 const LABEL: Record<ContactKind, string> = { customer: 'Cliente', provider: 'Proveedor', seller: 'Vendedor' };
 
@@ -15,6 +16,7 @@ export class ContactsService {
 		@InjectRepository(CustomerOrmEntity) private readonly customerRepo: Repository<CustomerOrmEntity>,
 		@InjectRepository(ProviderOrmEntity) private readonly providerRepo: Repository<ProviderOrmEntity>,
 		@InjectRepository(SellerOrmEntity) private readonly sellerRepo: Repository<SellerOrmEntity>,
+		@InjectRepository(ContactCategoryOrmEntity) private readonly categoryRepo: Repository<ContactCategoryOrmEntity>,
 	) {}
 
 	private repo(kind: ContactKind): Repository<any> {
@@ -67,6 +69,7 @@ export class ContactsService {
 			telefono: e.telefono ?? '',
 			direccion: e.direccion ?? '',
 			estado: e.estado,
+			category_id: e.category_id ?? null,
 			created_at: new Date(e.created_at).toISOString().slice(0, 10),
 		};
 	}
@@ -107,6 +110,7 @@ export class ContactsService {
 		this.requireFields(kind, data);
 		data.num_document = this.validateDocument(kind, data.tipo_documento, data.num_document);
 		await this.assertUnique(kind, companyId, data.num_document);
+		await this.assertCategoryValid(kind, companyId, data.category_id);
 
 		const repo = this.repo(kind);
 		const saved = await repo.save(repo.create({ ...data, company_id: companyId, created_by: userId, estado: data.estado || 'activo', deleted: false }));
@@ -125,6 +129,9 @@ export class ContactsService {
 			if (data.nombres === '' || data.apellidos === '') throw new BadRequestException('Nombres y apellidos no pueden quedar vacíos.');
 		} else if (data.razon_social === '') {
 			throw new BadRequestException('La razón social no puede quedar vacía.');
+		}
+		if (data.category_id !== undefined) {
+			await this.assertCategoryValid(kind, companyId, data.category_id);
 		}
 
 		// company_id y created_at nunca se modifican desde el cliente (el DTO no los admite)
@@ -361,5 +368,127 @@ export class ContactsService {
 				? 'RUC verificado según el algoritmo oficial del SRI. Complete los datos.'
 				: 'Cédula válida según el Registro Civil. Complete los datos.',
 		};
+	}
+
+	// ---------- categorías de contactos ----------
+	private expectedCategoryType(kind: ContactKind): ContactCategoryType {
+		return kind === 'customer' ? 'CLIENTE' : kind === 'provider' ? 'PROVEEDOR' : 'VENDEDOR';
+	}
+
+	private async assertCategoryValid(kind: ContactKind, companyId: number, categoryId?: number | null) {
+		if (categoryId === undefined || categoryId === null) return;
+		const expectedType = this.expectedCategoryType(kind);
+		const cat = await this.categoryRepo.findOne({ where: { id: categoryId, company_id: companyId, deleted: false } });
+		if (!cat) throw new BadRequestException('La categoría seleccionada no existe.');
+		if (cat.category_type !== expectedType) {
+			throw new BadRequestException(`La categoría seleccionada no corresponde al tipo ${expectedType}.`);
+		}
+	}
+
+	private toCategoryItem(c: ContactCategoryOrmEntity) {
+		return {
+			id: c.id,
+			company_id: c.company_id,
+			code: c.code,
+			name: c.name,
+			category_type: c.category_type,
+			description: c.description ?? '',
+			status: c.status,
+			created_at: new Date(c.created_at).toISOString().slice(0, 10),
+		};
+	}
+
+	async listCategories(companyId: number, type?: string) {
+		const where: Record<string, unknown> = { company_id: companyId, deleted: false };
+		const normalizedType = type?.trim().toUpperCase();
+		if (normalizedType) {
+			if (!CONTACT_CATEGORY_TYPES.includes(normalizedType as ContactCategoryType)) {
+				throw new BadRequestException('Tipo de categoría inválido. Use CLIENTE, PROVEEDOR o VENDEDOR.');
+			}
+			where.category_type = normalizedType;
+		}
+		const rows = await this.categoryRepo.find({ where, order: { id: 'DESC' } });
+		return rows.map((r) => this.toCategoryItem(r));
+	}
+
+	async createCategory(dto: ContactCategoryDto, companyId: number, userId?: number) {
+		const code = (dto.code || '').trim().toUpperCase();
+		const name = (dto.name || '').trim();
+		const categoryType = (dto.category_type || '').trim().toUpperCase() as ContactCategoryType;
+		if (!code) throw new BadRequestException('El código de la categoría es obligatorio.');
+		if (!name) throw new BadRequestException('El nombre de la categoría es obligatorio.');
+		if (!CONTACT_CATEGORY_TYPES.includes(categoryType)) {
+			throw new BadRequestException('Tipo de categoría inválido. Use CLIENTE, PROVEEDOR o VENDEDOR.');
+		}
+
+		const exists = await this.categoryRepo.findOne({ where: { company_id: companyId, code, deleted: false } });
+		if (exists) throw new ConflictException(`Ya existe una categoría con código ${code}.`);
+
+		const saved = await this.categoryRepo.save(
+			this.categoryRepo.create({
+				company_id: companyId,
+				code,
+				name,
+				category_type: categoryType,
+				description: dto.description?.trim() || null,
+				status: dto.status ?? true,
+				deleted: false,
+				created_by: userId ?? null,
+			}),
+		);
+		return this.toCategoryItem(saved);
+	}
+
+	async updateCategory(id: number, dto: ContactCategoryDto, companyId: number, userId?: number) {
+		const entity = await this.categoryRepo.findOne({ where: { id, company_id: companyId, deleted: false } });
+		if (!entity) throw new NotFoundException('Categoría no encontrada.');
+
+		if (dto.code !== undefined) {
+			const code = dto.code.trim().toUpperCase();
+			if (!code) throw new BadRequestException('El código no puede quedar vacío.');
+			if (code !== entity.code) {
+				const exists = await this.categoryRepo.findOne({ where: { company_id: companyId, code, deleted: false } });
+				if (exists && exists.id !== entity.id) {
+					throw new ConflictException(`Ya existe una categoría con código ${code}.`);
+				}
+			}
+			entity.code = code;
+		}
+		if (dto.name !== undefined) {
+			const name = dto.name.trim();
+			if (!name) throw new BadRequestException('El nombre no puede quedar vacío.');
+			entity.name = name;
+		}
+		if (dto.category_type !== undefined) {
+			const categoryType = dto.category_type.trim().toUpperCase() as ContactCategoryType;
+			if (!CONTACT_CATEGORY_TYPES.includes(categoryType)) {
+				throw new BadRequestException('Tipo de categoría inválido. Use CLIENTE, PROVEEDOR o VENDEDOR.');
+			}
+			entity.category_type = categoryType;
+		}
+		if (dto.description !== undefined) {
+			entity.description = dto.description?.trim() || null;
+		}
+		if (dto.status !== undefined) {
+			entity.status = Boolean(dto.status);
+		}
+		if (userId) entity.updated_by = userId;
+
+		return this.toCategoryItem(await this.categoryRepo.save(entity));
+	}
+
+	async toggleCategoryStatus(id: number, companyId: number) {
+		const entity = await this.categoryRepo.findOne({ where: { id, company_id: companyId, deleted: false } });
+		if (!entity) throw new NotFoundException('Categoría no encontrada.');
+		entity.status = !entity.status;
+		return this.toCategoryItem(await this.categoryRepo.save(entity));
+	}
+
+	async removeCategory(id: number, companyId: number) {
+		const entity = await this.categoryRepo.findOne({ where: { id, company_id: companyId, deleted: false } });
+		if (!entity) throw new NotFoundException('Categoría no encontrada.');
+		entity.deleted = true;
+		await this.categoryRepo.save(entity);
+		return { success: true };
 	}
 }
