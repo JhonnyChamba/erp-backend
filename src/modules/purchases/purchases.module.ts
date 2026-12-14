@@ -6,6 +6,7 @@ import { PurchasesController } from './presentation/purchases.controller';
 import { CompanyOrmEntity } from '../company/infrastructure/persistence/company.orm-entity';
 import { InventoryWarehouseOrmEntity } from '../inventory/infrastructure/persistence/inventory.orm-entity';
 import { InventoryModule } from '../inventory/inventory.module';
+import { ConfigurationModule } from '../configuration/configuration.module';
 
 @Module({
 	imports: [
@@ -16,6 +17,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 			InventoryWarehouseOrmEntity,
 		]),
 		InventoryModule,
+		ConfigurationModule,
 	],
 	controllers: [PurchasesController],
 	providers: [PurchasesService],

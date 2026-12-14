@@ -19,7 +19,7 @@ import { BranchCompanyOrmEntity } from 'src/modules/branch-company/infrastructur
 import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
 import { buildInvoiceXml, todayInEcuador } from './sri-xml.builder';
 import { calculateInvoiceTaxes } from './tax-calculation.util';
-import { TaxCatalogService } from './tax-catalog.service';
+import { TaxService } from 'src/modules/configuration/application/tax.service';
 import { sleep, SriMessage } from './sri-client';
 import { generateSriAccessKey } from './sri-access-key.util';
 import { commitCorrelativeSequential, reserveNextCorrelativeSequential } from './sri-sequential.helper';
@@ -56,7 +56,7 @@ export class InvoiceService {
 		private readonly companyRepo: Repository<CompanyOrmEntity>,
 		private readonly inventoryService: InventoryService,
 		private readonly sriDocumentFlow: SriDocumentFlowService,
-		private readonly taxCatalogService: TaxCatalogService,
+		private readonly taxService: TaxService,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
 	) {}
@@ -197,7 +197,7 @@ export class InvoiceService {
 		if (allRequestedTaxIds.length === 0) {
 			throw new BadRequestException('Cada línea de la factura debe tener al menos un impuesto del catálogo.');
 		}
-		const catalogRows = await this.taxCatalogService.findEnabledForCompanyByIds(allRequestedTaxIds, companyId);
+		const catalogRows = await this.taxService.findEnabledByIds(allRequestedTaxIds);
 		const catalogById = new Map(catalogRows.map((c) => [c.id, c]));
 
 		const calculationInputs = dto.details.map((d) => {
@@ -234,10 +234,10 @@ export class InvoiceService {
 					id: found.id,
 					type: found.type,
 					sri_tax_code: found.sri_tax_code,
-					sri_percentage_code: found.sri_percentage_code,
-					name: found.name,
+					sri_percentage_code: found.code,
+					name: found.name || found.description,
 					description: found.description,
-					rate: Number(found.rate),
+					rate: Number(found.percentage),
 					calculation_method: found.calculation_method,
 					unit_amount: Number(found.unit_amount),
 					applies_to_vat_base: Boolean(found.applies_to_vat_base),

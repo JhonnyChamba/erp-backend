@@ -1,46 +1,124 @@
-import { IsBoolean, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreateTaxDto {
-	@IsNotEmpty({ message: 'El código del impuesto es obligatorio' })
 	@IsString()
+	@IsNotEmpty()
+	type: string;
+
+	@IsString()
+	@IsNotEmpty()
+	sri_tax_code: string;
+
+	@IsString()
+	@IsNotEmpty()
 	code: string;
 
-	@IsNotEmpty({ message: 'El porcentaje es obligatorio' })
-	@IsNumber({}, { message: 'El porcentaje debe ser un valor numérico' })
-	percentage: number;
-
-	@IsNotEmpty({ message: 'La descripción es obligatoria' })
 	@IsString()
+	@IsNotEmpty()
+	name: string;
+
+	@IsString()
+	@IsNotEmpty()
 	description: string;
 
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0)
 	@IsOptional()
+	percentage?: number;
+
 	@IsString()
+	@IsIn(['PERCENTAGE', 'SPECIFIC_PER_UNIT'])
+	@IsOptional()
+	calculation_method?: 'PERCENTAGE' | 'SPECIFIC_PER_UNIT';
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0)
+	@IsOptional()
+	unit_amount?: number;
+
+	@IsBoolean()
+	@IsOptional()
+	applies_to_vat_base?: boolean;
+
+	@IsBoolean()
+	@IsOptional()
+	receives_prior_tax_base?: boolean;
+
+	@Type(() => Number)
+	@IsInt()
+	@Min(0)
+	@IsOptional()
+	calculation_order?: number;
+
+	@IsString()
+	@IsOptional()
 	status?: string;
 
-	@IsOptional()
 	@IsBoolean()
+	@IsOptional()
 	is_default?: boolean;
 }
 
 export class UpdateTaxDto {
-	@IsOptional()
 	@IsString()
+	@IsOptional()
+	type?: string;
+
+	@IsString()
+	@IsOptional()
+	sri_tax_code?: string;
+
+	@IsString()
+	@IsOptional()
 	code?: string;
 
-	@IsOptional()
-	@IsNumber()
-	percentage?: number;
-
-	@IsOptional()
 	@IsString()
+	@IsOptional()
+	name?: string;
+
+	@IsString()
+	@IsOptional()
 	description?: string;
 
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0)
 	@IsOptional()
+	percentage?: number;
+
 	@IsString()
+	@IsIn(['PERCENTAGE', 'SPECIFIC_PER_UNIT'])
+	@IsOptional()
+	calculation_method?: 'PERCENTAGE' | 'SPECIFIC_PER_UNIT';
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0)
+	@IsOptional()
+	unit_amount?: number;
+
+	@IsBoolean()
+	@IsOptional()
+	applies_to_vat_base?: boolean;
+
+	@IsBoolean()
+	@IsOptional()
+	receives_prior_tax_base?: boolean;
+
+	@Type(() => Number)
+	@IsInt()
+	@Min(0)
+	@IsOptional()
+	calculation_order?: number;
+
+	@IsString()
+	@IsOptional()
 	status?: string;
 
-	@IsOptional()
 	@IsBoolean()
+	@IsOptional()
 	is_default?: boolean;
 }
-

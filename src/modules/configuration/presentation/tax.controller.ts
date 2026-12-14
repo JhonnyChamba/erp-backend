@@ -1,4 +1,3 @@
-import { requireCompanyId } from 'src/common/http/company-context';
 import {
 	Body,
 	Controller,
@@ -13,62 +12,52 @@ import {
 	UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { SuperAdminGuard } from 'src/auth/guards/super-admin.guard';
 import { TaxService } from '../application/tax.service';
 import { CreateTaxDto, UpdateTaxDto } from '../application/dto/tax.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
 @Controller('taxes')
 export class TaxController {
 	constructor(private readonly taxService: TaxService) {}
 
-	private resolveCompanyId(req: any, explicitId?: number): number {
-		return requireCompanyId(req, explicitId);
-	}
-
+	@UseGuards(AuthGuard('jwt'))
 	@Get()
-	list(
-		@Query('companyId') companyIdQuery: string,
-		@Query('active') activeQuery: string,
-		@Req() req: any,
-	) {
-		const companyId = this.resolveCompanyId(req, companyIdQuery ? Number(companyIdQuery) : undefined);
+	list(@Query('active') activeQuery?: string) {
 		const onlyActive = activeQuery === 'true' || activeQuery === '1';
-		return this.taxService.list(companyId, onlyActive);
+		return this.taxService.list(onlyActive);
 	}
 
+	@UseGuards(AuthGuard('jwt'))
 	@Get(':id')
-	get(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
-		const companyId = this.resolveCompanyId(req);
-		return this.taxService.get(id, companyId);
+	get(@Param('id', ParseIntPipe) id: number) {
+		return this.taxService.get(id);
 	}
 
+	@UseGuards(AuthGuard('jwt'), SuperAdminGuard)
 	@Post()
 	create(@Body() dto: CreateTaxDto, @Req() req: any) {
-		const companyId = this.resolveCompanyId(req);
-		return this.taxService.create(companyId, dto);
+		return this.taxService.create(dto, req.user?.user_id ?? req.user?.id);
 	}
 
+	@UseGuards(AuthGuard('jwt'), SuperAdminGuard)
 	@Patch(':id')
 	update(
 		@Param('id', ParseIntPipe) id: number,
 		@Body() dto: UpdateTaxDto,
 		@Req() req: any,
 	) {
-		const companyId = this.resolveCompanyId(req);
-		return this.taxService.update(id, companyId, dto);
+		return this.taxService.update(id, dto, req.user?.user_id ?? req.user?.id);
 	}
 
+	@UseGuards(AuthGuard('jwt'), SuperAdminGuard)
 	@Patch(':id/toggle-status')
 	toggleStatus(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
-		const companyId = this.resolveCompanyId(req);
-		return this.taxService.toggleStatus(id, companyId);
+		return this.taxService.toggleStatus(id, req.user?.user_id ?? req.user?.id);
 	}
 
+	@UseGuards(AuthGuard('jwt'), SuperAdminGuard)
 	@Delete(':id')
 	remove(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
-		const companyId = this.resolveCompanyId(req);
-		return this.taxService.remove(id, companyId);
+		return this.taxService.remove(id, req.user?.user_id ?? req.user?.id);
 	}
 }
-

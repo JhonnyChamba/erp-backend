@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, Optional } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import Decimal from 'decimal.js';
 import { randomUUID } from 'crypto';
+import { TaxService } from 'src/modules/configuration/application/tax.service';
 import {
 	InventoryCategoryOrmEntity,
 	InventoryItemOrmEntity,
@@ -52,7 +53,14 @@ export class InventoryService {
 		private readonly movementRepo: Repository<InventoryMovementOrmEntity>,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
+		@Optional()
+		private readonly taxService?: TaxService,
 	) {}
+
+	private async getDefaultTaxRate(): Promise<number> {
+		if (!this.taxService) return 15;
+		return this.taxService.getDefaultVatRate();
+	}
 
 	private async generateNextCode(
 		repo: Repository<any>,
@@ -130,7 +138,7 @@ export class InventoryService {
 				unit_measure: dto.unit_measure || dto.unit || 'UND',
 				cost_price: Number(dto.cost_price ?? dto.costPrice ?? 0),
 				sale_price: Number(dto.sale_price ?? dto.salePrice ?? 0),
-				tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? 15),
+				tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? (await this.getDefaultTaxRate())),
 				// El stock no se escribe directo: lo fija el movimiento de apertura (saldo + kardex) más abajo.
 				stock_current: 0,
 				stock_min: Number(dto.stock_min ?? dto.stockMin ?? 0),
@@ -390,7 +398,7 @@ export class InventoryService {
 			billing_unit: dto.billing_unit || dto.unit || 'SERV',
 			base_cost: Number(dto.base_cost ?? dto.costPrice ?? 0),
 			sale_price: Number(dto.sale_price ?? dto.salePrice ?? 0),
-			tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? 15),
+			tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? (await this.getDefaultTaxRate())),
 			estimated_duration: dto.estimated_duration || dto.estimatedDuration || 'Según alcance',
 			description: dto.description || '',
 			enabled: dto.enabled ?? dto.status ?? true,
@@ -480,7 +488,7 @@ export class InventoryService {
 			unit_measure: dto.unit_measure || dto.unit || 'HORA_HOMBRE',
 			unit_cost: Number(dto.unit_cost ?? dto.unitCost ?? 0),
 			suggested_price: Number(dto.suggested_price ?? dto.suggestedPrice ?? 0),
-			tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? 15),
+			tax_rate: Number(dto.tax_rate ?? dto.taxRate ?? (await this.getDefaultTaxRate())),
 			includes_materials: Boolean(dto.includes_materials ?? dto.includesMaterials),
 			description: dto.description || '',
 			enabled: dto.enabled ?? dto.status ?? true,
@@ -1631,7 +1639,7 @@ export class InventoryService {
 				unit_measure: dto.unit_measure || (itemType === 'SERVICE' ? 'SERV' : itemType === 'LABOR' ? 'HORA' : 'UND'),
 				sale_price: Number(dto.sale_price || 0),
 				purchase_price: Number(dto.purchase_price || 0),
-				tax_rate: Number(dto.tax_rate ?? 15),
+				tax_rate: Number(dto.tax_rate ?? (await this.getDefaultTaxRate())),
 				ind_active: dto.ind_active !== false,
 				deleted: false,
 			});

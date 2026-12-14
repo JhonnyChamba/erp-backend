@@ -9,7 +9,6 @@ import { CustomerOrmEntity, SellerOrmEntity } from "../contacts/infrastructure/p
 import { InventoryWarehouseOrmEntity } from "../inventory/infrastructure/persistence/inventory.orm-entity";
 import { BranchCompanyOrmEntity } from "../branch-company/infrastructure/persistence/branch-company.orm-entity";
 import { EmissionPointOrmEntity, EmissionPointSequenceOrmEntity } from "../sales/infrastructure/persistence/emission-point.orm-entity";
-import { TaxOrmEntity } from "../configuration/infrastructure/persistence/tax.orm-entity";
 import { DocumentTypeOrmEntity } from "../configuration/infrastructure/persistence/document-type.orm-entity";
 import { UserCompanyOrmEntity } from "../user-company/infrastructure/persistence/user-company.orm-entity";
 import { GetCompanyUseCase } from "./application/use-cases/get-company.use-case";
@@ -32,7 +31,6 @@ import { Module } from "@nestjs/common";
 			BranchCompanyOrmEntity,
 			EmissionPointOrmEntity,
 			EmissionPointSequenceOrmEntity,
-			TaxOrmEntity,
 			DocumentTypeOrmEntity,
 			UserCompanyOrmEntity,
 		]),

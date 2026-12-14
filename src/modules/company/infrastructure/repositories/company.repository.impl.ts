@@ -6,7 +6,6 @@ import { CustomerOrmEntity, SellerOrmEntity } from 'src/modules/contacts/infrast
 import { InventoryWarehouseOrmEntity } from 'src/modules/inventory/infrastructure/persistence/inventory.orm-entity';
 import { BranchCompanyOrmEntity } from 'src/modules/branch-company/infrastructure/persistence/branch-company.orm-entity';
 import { EmissionPointOrmEntity, EmissionPointSequenceOrmEntity } from 'src/modules/sales/infrastructure/persistence/emission-point.orm-entity';
-import { TaxOrmEntity } from 'src/modules/configuration/infrastructure/persistence/tax.orm-entity';
 import { DocumentTypeOrmEntity } from 'src/modules/configuration/infrastructure/persistence/document-type.orm-entity';
 import { UserCompanyOrmEntity } from 'src/modules/user-company/infrastructure/persistence/user-company.orm-entity';
 import { Company } from '../../domain/entities/company.entity';
@@ -40,8 +39,6 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 		private readonly emissionPointRepo: Repository<EmissionPointOrmEntity>,
 		@InjectRepository(EmissionPointSequenceOrmEntity)
 		private readonly sequenceRepo: Repository<EmissionPointSequenceOrmEntity>,
-		@InjectRepository(TaxOrmEntity)
-		private readonly taxRepo: Repository<TaxOrmEntity>,
 		@InjectRepository(DocumentTypeOrmEntity)
 		private readonly docTypeRepo: Repository<DocumentTypeOrmEntity>,
 		@InjectRepository(UserCompanyOrmEntity)
@@ -335,33 +332,7 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 				}
 			}
 
-			// F. Impuestos SRI por Defecto
-			const defaultTaxes = [
-				{ code: '4', percentage: 15, description: 'IVA 15%', is_default: true },
-				{ code: '0', percentage: 0, description: 'IVA 0%', is_default: false },
-				{ code: '6', percentage: 0, description: 'No Objeto de Impuesto', is_default: false },
-				{ code: '7', percentage: 0, description: 'Exento de IVA', is_default: false },
-			];
-			for (const tax of defaultTaxes) {
-				const existingTax = await this.taxRepo.findOne({
-					where: { company_id: companyId, code: tax.code, deleted: false },
-				});
-				if (!existingTax) {
-					await this.taxRepo.save(
-						this.taxRepo.create({
-							company_id: companyId,
-							code: tax.code,
-							percentage: tax.percentage,
-							description: tax.description,
-							is_default: tax.is_default,
-							status: 'ACTIVO',
-							deleted: false,
-						}),
-					);
-				}
-			}
-
-			// G. Tipos de Identificación SRI por Defecto (Catálogo Global)
+			// F. Tipos de Identificación SRI por Defecto (Catálogo Global)
 			const defaultDocTypes = [
 				{ code: '05', name: 'Cédula de Identidad', type: 'TODOS' },
 				{ code: '04', name: 'RUC', type: 'TODOS' },

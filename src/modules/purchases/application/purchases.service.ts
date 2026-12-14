@@ -12,6 +12,7 @@ import {
 import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
 import { InventoryWarehouseOrmEntity } from 'src/modules/inventory/infrastructure/persistence/inventory.orm-entity';
 import { InventoryService } from 'src/modules/inventory/application/inventory.service';
+import { TaxService } from 'src/modules/configuration/application/tax.service';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
 
 @Injectable()
@@ -26,6 +27,7 @@ export class PurchasesService {
 		@InjectRepository(InventoryWarehouseOrmEntity)
 		private readonly warehouseRepo: Repository<InventoryWarehouseOrmEntity>,
 		private readonly inventoryService: InventoryService,
+		private readonly taxService: TaxService,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
 	) {}
@@ -58,6 +60,7 @@ export class PurchasesService {
 			const invoiceNumber = `${establishment}-${emissionPoint}-${sequential}`;
 
 			// Totales
+			const defaultVatRate = await this.taxService.getDefaultVatRate();
 			let subtotalZero = 0;
 			let subtotalTaxed = 0;
 			let taxValue = 0;
@@ -67,7 +70,7 @@ export class PurchasesService {
 			for (const item of dto.items) {
 				const qty = Number(item.quantity);
 				const unitCost = Number(item.unit_cost ?? item.unitCost ?? 0);
-				const taxRate = Number(item.tax_rate ?? item.taxRate ?? 15);
+				const taxRate = Number(item.tax_rate ?? item.taxRate ?? defaultVatRate);
 				const subtotal = Math.round(qty * unitCost * 100) / 100;
 				const itemTax = Math.round((subtotal * (taxRate / 100)) * 100) / 100;
 				const total = Math.round((subtotal + itemTax) * 100) / 100;

@@ -12,6 +12,7 @@ import {
 } from './infrastructure/persistence/inventory.orm-entity';
 import { InventoryService } from './application/inventory.service';
 import { InventoryController } from './presentation/inventory.controller';
+import { ConfigurationModule } from '../configuration/configuration.module';
 
 @Module({
 	imports: [
@@ -25,6 +26,7 @@ import { InventoryController } from './presentation/inventory.controller';
 			InventoryBalanceOrmEntity,
 			InventoryMovementOrmEntity,
 		]),
+		ConfigurationModule,
 	],
 	controllers: [InventoryController],
 	providers: [InventoryService],
