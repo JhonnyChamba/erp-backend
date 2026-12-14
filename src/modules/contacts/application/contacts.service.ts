@@ -430,7 +430,7 @@ export class ContactsService {
 				code,
 				name,
 				category_type: categoryType,
-				description: dto.description?.trim() || null,
+				description: dto.description?.trim() || '',
 				status: dto.status ?? true,
 				deleted: false,
 				created_by: userId ?? null,
@@ -467,7 +467,7 @@ export class ContactsService {
 			entity.category_type = categoryType;
 		}
 		if (dto.description !== undefined) {
-			entity.description = dto.description?.trim() || null;
+			entity.description = dto.description?.trim() || '';
 		}
 		if (dto.status !== undefined) {
 			entity.status = Boolean(dto.status);

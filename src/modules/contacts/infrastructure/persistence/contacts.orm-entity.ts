@@ -122,7 +122,7 @@ export class ContactCategoryOrmEntity {
 	@Column({ length: 20, default: 'CLIENTE' })
 	category_type: string;
 
-	@Column({ type: 'text', default: '' })
+	@Column({ type: 'text', nullable: true, default: '' })
 	description: string;
 
 	@Column({ default: true })
