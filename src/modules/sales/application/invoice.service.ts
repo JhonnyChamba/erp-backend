@@ -1,7 +1,12 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
-import { InvoiceOrmEntity, InvoiceDetailOrmEntity } from '../infrastructure/persistence/invoice.orm-entity';
+import {
+	InvoiceDetailOrmEntity,
+	InvoiceDetailTaxOrmEntity,
+	InvoiceOrmEntity,
+	InvoiceTaxOrmEntity,
+} from '../infrastructure/persistence/invoice.orm-entity';
 import { CreditNoteOrmEntity } from '../infrastructure/persistence/credit-note.orm-entity';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
 import {
@@ -12,7 +17,9 @@ import {
 import { InventoryService } from 'src/modules/inventory/application/inventory.service';
 import { BranchCompanyOrmEntity } from 'src/modules/branch-company/infrastructure/persistence/branch-company.orm-entity';
 import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
-import { buildInvoiceXml, isSupportedIvaRate, todayInEcuador } from './sri-xml.builder';
+import { buildInvoiceXml, todayInEcuador } from './sri-xml.builder';
+import { calculateInvoiceTaxes } from './tax-calculation.util';
+import { TaxCatalogService } from './tax-catalog.service';
 import { sleep, SriMessage } from './sri-client';
 import { generateSriAccessKey } from './sri-access-key.util';
 import { commitCorrelativeSequential, reserveNextCorrelativeSequential } from './sri-sequential.helper';
@@ -49,6 +56,7 @@ export class InvoiceService {
 		private readonly companyRepo: Repository<CompanyOrmEntity>,
 		private readonly inventoryService: InventoryService,
 		private readonly sriDocumentFlow: SriDocumentFlowService,
+		private readonly taxCatalogService: TaxCatalogService,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
 	) {}
@@ -132,7 +140,8 @@ export class InvoiceService {
 	private async createInTransaction(manager: EntityManager, dto: CreateInvoiceDto, companyId: number, userId?: number) {
 		const invoiceRepo = manager.getRepository(InvoiceOrmEntity);
 		const detailRepo = manager.getRepository(InvoiceDetailOrmEntity);
-		const inventoryItemRepo = manager.getRepository(InventoryItemOrmEntity);
+		const detailTaxRepo = manager.getRepository(InvoiceDetailTaxOrmEntity);
+		const headerTaxRepo = manager.getRepository(InvoiceTaxOrmEntity);
 
 		// Bloquea la fila de la empresa: serializa la emisión de facturas de una misma empresa (evita secuenciales repetidos).
 		await manager.query('SELECT id FROM tab_company WHERE id = $1 FOR UPDATE', [companyId]);
@@ -181,22 +190,20 @@ export class InvoiceService {
 			}
 		}
 
-		// Calcular totales conforme al SRI
-		let subtotalZero = 0;
-		let subtotalTaxable = 0;
-		let subtotalGross = 0;
-		let discountTotal = 0;
-		let taxTotal = 0;
+		// Validar catálogo de impuestos y preparar entradas para el servicio de cálculo único
+		const allRequestedTaxIds = Array.from(
+			new Set(dto.details.flatMap((d) => (Array.isArray(d.tax_catalog_ids) ? d.tax_catalog_ids.map(Number) : []))),
+		);
+		if (allRequestedTaxIds.length === 0) {
+			throw new BadRequestException('Cada línea de la factura debe tener al menos un impuesto del catálogo.');
+		}
+		const catalogRows = await this.taxCatalogService.findEnabledForCompanyByIds(allRequestedTaxIds, companyId);
+		const catalogById = new Map(catalogRows.map((c) => [c.id, c]));
 
-		const detailEntities: InvoiceDetailOrmEntity[] = [];
-
-		for (const d of dto.details) {
+		const calculationInputs = dto.details.map((d) => {
 			const qty = Number(d.quantity);
 			const unitPrice = Number(d.unit_price || 0);
 			const discount = Number(d.discount || 0);
-			const taxRate = Number(d.tax_rate ?? 15);
-			// El tipo que se guarda en la línea es el mismo con el que se decide el movimiento de inventario.
-			const itemType = d.item_type || 'PRODUCT';
 
 			if (!Number.isFinite(qty) || qty <= 0) {
 				throw new BadRequestException(`La cantidad de "${d.description}" debe ser mayor a 0.`);
@@ -210,24 +217,54 @@ export class InvoiceService {
 			if (discount > qty * unitPrice + 1e-9) {
 				throw new BadRequestException(`El descuento de "${d.description}" no puede superar el importe de la línea.`);
 			}
-			if (!isSupportedIvaRate(taxRate)) {
-				throw new BadRequestException(`La tarifa de IVA ${taxRate}% de "${d.description}" no está soportada para el SRI.`);
+			if (d.tax_units !== undefined && d.tax_units !== null && (!Number.isFinite(Number(d.tax_units)) || Number(d.tax_units) <= 0)) {
+				throw new BadRequestException(`Las unidades tributables de "${d.description}" deben ser mayores a 0.`);
 			}
 
-			const rowSubtotal = Math.max(0, qty * unitPrice - discount);
-			const rowTax = Number(((rowSubtotal * taxRate) / 100).toFixed(2));
-			const rowTotal = Number((rowSubtotal + rowTax).toFixed(2));
-
-			if (taxRate > 0) {
-				subtotalTaxable += rowSubtotal;
-			} else {
-				subtotalZero += rowSubtotal;
+			const ids = Array.isArray(d.tax_catalog_ids) ? d.tax_catalog_ids.map(Number) : [];
+			if (ids.length === 0) {
+				throw new BadRequestException(`La línea "${d.description}" debe tener al menos un impuesto del catálogo.`);
 			}
+			const appliedTaxes = ids.map((id) => {
+				const found = catalogById.get(id);
+				if (!found) {
+					throw new BadRequestException(`El impuesto ID ${id} en "${d.description}" no existe, está deshabilitado o no pertenece a esta empresa.`);
+				}
+				return {
+					id: found.id,
+					type: found.type,
+					sri_tax_code: found.sri_tax_code,
+					sri_percentage_code: found.sri_percentage_code,
+					name: found.name,
+					description: found.description,
+					rate: Number(found.rate),
+					calculation_method: found.calculation_method,
+					unit_amount: Number(found.unit_amount),
+					applies_to_vat_base: Boolean(found.applies_to_vat_base),
+					receives_prior_tax_base: Boolean(found.receives_prior_tax_base),
+					calculation_order: Number(found.calculation_order),
+				};
+			});
 
-			subtotalGross += qty * unitPrice;
-			discountTotal += discount;
-			taxTotal += rowTax;
+			return {
+				quantity: qty,
+				unit_price: unitPrice,
+				discount,
+				tax_units: d.tax_units !== undefined && d.tax_units !== null ? Number(d.tax_units) : null,
+				applied_taxes: appliedTaxes,
+			};
+		});
 
+		const taxCalc = calculateInvoiceTaxes(calculationInputs);
+		const detailEntities: InvoiceDetailOrmEntity[] = [];
+
+		for (let idx = 0; idx < dto.details.length; idx++) {
+			const d = dto.details[idx];
+			const calcLine = taxCalc.lines[idx];
+			const qty = Number(d.quantity);
+			const unitPrice = Number(d.unit_price || 0);
+			const discount = Number(d.discount || 0);
+			const itemType = d.item_type || 'PRODUCT';
 			const detailWarehouseId = d.warehouse_id ?? d.warehouseId ?? headerWarehouseId;
 
 			const detail = detailRepo.create({
@@ -239,10 +276,9 @@ export class InvoiceService {
 				quantity: qty,
 				unit_price: unitPrice,
 				discount,
-				tax_rate: taxRate,
-				tax_value: rowTax,
-				subtotal: rowSubtotal,
-				total: rowTotal,
+				tax_units: d.tax_units !== undefined && d.tax_units !== null ? Number(d.tax_units) : null,
+				subtotal: calcLine.subtotal,
+				total: calcLine.total,
 			});
 			detailEntities.push(detail);
 
@@ -270,7 +306,21 @@ export class InvoiceService {
 			}
 		}
 
-		const total = Number((subtotalTaxable + subtotalZero + taxTotal).toFixed(2));
+		const headerTaxEntities = taxCalc.header_taxes.map((ht) =>
+			headerTaxRepo.create({
+				company_id: companyId,
+				type: ht.type,
+				description: ht.description,
+				sri_tax_code: ht.sri_tax_code,
+				tax_code: ht.tax_code,
+				tax_rate: ht.tax_rate,
+				tax_base: ht.tax_base,
+				tax_value: ht.tax_value,
+				created_by: userId ?? null,
+				enabled: true,
+				deleted: false,
+			}),
+		);
 
 		const invoice = invoiceRepo.create({
 			company: { id: companyId } as any,
@@ -292,20 +342,51 @@ export class InvoiceService {
 			payment_method: dto.payment_method || '01',
 			access_key: accessKey,
 			status: 'ISSUED',
-			subtotal_zero_tax: Number(subtotalZero.toFixed(2)),
-			subtotal_taxable: Number(subtotalTaxable.toFixed(2)),
-			subtotal: Number((subtotalZero + subtotalTaxable).toFixed(2)),
-			discount_total: Number(discountTotal.toFixed(2)),
-			tax_total: Number(taxTotal.toFixed(2)),
-			total,
+			subtotal: taxCalc.subtotal,
+			discount_total: taxCalc.discount_total,
+			tax_total: taxCalc.tax_total,
+			total: taxCalc.total,
 			notes: dto.notes || '',
 			created_by: userId,
 			enabled: true,
 			deleted: false,
 			details: detailEntities,
+			taxes: headerTaxEntities,
 		});
 
 		const saved = await invoiceRepo.save(invoice);
+
+		// Guardar el desglose de impuestos por cada línea con sus FKs reales (invoice_id e invoice_detail_id)
+		const detailTaxEntities: InvoiceDetailTaxOrmEntity[] = [];
+		for (let idx = 0; idx < saved.details.length; idx++) {
+			const savedDetail = saved.details[idx];
+			const calcLine = taxCalc.lines[idx];
+			const lineTaxes: InvoiceDetailTaxOrmEntity[] = [];
+			for (const t of calcLine.taxes) {
+				const entity = detailTaxRepo.create({
+					company_id: companyId,
+					invoice_id: saved.id,
+					invoice_detail_id: savedDetail.id,
+					tax_catalog_id: t.tax_catalog_id,
+					type: t.type,
+					description: t.description,
+					sri_tax_code: t.sri_tax_code,
+					tax_code: t.tax_code,
+					tax_rate: t.tax_rate,
+					tax_base: t.tax_base,
+					tax_value: t.tax_value,
+					created_by: userId ?? null,
+					enabled: true,
+					deleted: false,
+				});
+				detailTaxEntities.push(entity);
+				lineTaxes.push(entity);
+			}
+			savedDetail.taxes = lineTaxes;
+		}
+		if (detailTaxEntities.length > 0) {
+			await detailTaxRepo.save(detailTaxEntities);
+		}
 
 		// Actualizar el nuevo correlativo en el detalle de la secuencia del punto de emisión para FACTURAS.
 		// Sin try/catch: si esta consulta falla la transacción queda abortada y el error real debe propagarse.
@@ -324,7 +405,7 @@ export class InvoiceService {
 	async findAll(companyId: number, branchId?: number) {
 		return this.invoiceRepo.find({
 			where: { company: { id: companyId }, deleted: false, ...(branchId ? { branch_id: branchId } : {}) },
-			relations: ['details'],
+			relations: ['details', 'details.taxes', 'taxes'],
 			order: { id: 'DESC' },
 		});
 	}
@@ -332,7 +413,7 @@ export class InvoiceService {
 	async findOne(id: number, companyId: number) {
 		const invoice = await this.invoiceRepo.findOne({
 			where: { id, company: { id: companyId }, deleted: false },
-			relations: ['details'],
+			relations: ['details', 'details.taxes', 'taxes'],
 		});
 		if (!invoice) throw new NotFoundException('Factura no encontrada.');
 		return invoice;

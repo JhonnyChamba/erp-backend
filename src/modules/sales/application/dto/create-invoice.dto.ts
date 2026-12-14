@@ -1,5 +1,7 @@
 import {
+	ArrayNotEmpty,
 	IsArray,
+	IsInt,
 	IsNotEmpty,
 	IsNumber,
 	IsOptional,
@@ -55,9 +57,16 @@ export class CreateInvoiceDetailDto {
 	discount?: number;
 
 	@Type(() => Number)
-	@IsNumber()
+	@IsNumber({}, { message: 'Las unidades tributables deben ser numéricas.' })
+	@IsPositive({ message: 'Las unidades tributables deben ser mayores a 0.' })
 	@IsOptional()
-	tax_rate?: number;
+	tax_units?: number;
+
+	@IsArray({ message: 'tax_catalog_ids debe ser un arreglo de IDs de impuestos.' })
+	@ArrayNotEmpty({ message: 'Cada línea debe tener al menos un impuesto del catálogo.' })
+	@Type(() => Number)
+	@IsInt({ each: true, message: 'Cada tax_catalog_id debe ser un entero.' })
+	tax_catalog_ids: number[];
 }
 
 export class CreateInvoiceDto {

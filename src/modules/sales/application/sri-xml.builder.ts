@@ -56,22 +56,13 @@ export function buildInvoiceXml(inv: InvoiceOrmEntity, company: CompanyOrmEntity
 	}
 
 	const details = inv.details || [];
+	const headerTaxes = inv.taxes || [];
 
-	// Totales por tarifa de IVA
-	const byRate = new Map<number, { base: number; tax: number }>();
-	for (const d of details) {
-		const rate = Number(d.tax_rate);
-		const cur = byRate.get(rate) || { base: 0, tax: 0 };
-		cur.base += Number(d.subtotal);
-		cur.tax += Number(d.tax_value);
-		byRate.set(rate, cur);
-	}
-
-	const totalImpuestos = [...byRate.entries()]
+	const totalImpuestos = headerTaxes
 		.map(
-			([rate, t]) =>
-				`<totalImpuesto>${tag('codigo', '2')}${tag('codigoPorcentaje', ivaCode(rate))}` +
-				`${tag('baseImponible', money(t.base))}${tag('valor', money(t.tax))}</totalImpuesto>`,
+			(t) =>
+				`<totalImpuesto>${tag('codigo', t.sri_tax_code)}${tag('codigoPorcentaje', t.tax_code)}` +
+				`${tag('baseImponible', money(t.tax_base))}${tag('valor', money(t.tax_value))}</totalImpuesto>`,
 		)
 		.join('');
 
@@ -106,15 +97,22 @@ export function buildInvoiceXml(inv: InvoiceOrmEntity, company: CompanyOrmEntity
 		`<pagos><pago>${tag('formaPago', inv.payment_method)}${tag('total', money(inv.total))}</pago></pagos></infoFactura>`;
 
 	const detalles = details
-		.map(
-			(d, i) =>
+		.map((d, i) => {
+			const impuestosXml = (d.taxes || [])
+				.map(
+					(t) =>
+						`<impuesto>${tag('codigo', t.sri_tax_code)}${tag('codigoPorcentaje', t.tax_code)}` +
+						`${tag('tarifa', Number(t.tax_rate).toFixed(2))}${tag('baseImponible', money(t.tax_base))}` +
+						`${tag('valor', money(t.tax_value))}</impuesto>`,
+				)
+				.join('');
+			return (
 				`<detalle>${tag('codigoPrincipal', d.code || `ITEM${i + 1}`)}${tag('descripcion', d.description)}` +
 				`${tag('cantidad', Number(d.quantity).toFixed(4))}${tag('precioUnitario', Number(d.unit_price).toFixed(4))}` +
 				`${tag('descuento', money(d.discount))}${tag('precioTotalSinImpuesto', money(d.subtotal))}` +
-				`<impuestos><impuesto>${tag('codigo', '2')}${tag('codigoPorcentaje', ivaCode(Number(d.tax_rate)))}` +
-				`${tag('tarifa', Number(d.tax_rate).toFixed(2))}${tag('baseImponible', money(d.subtotal))}` +
-				`${tag('valor', money(d.tax_value))}</impuesto></impuestos></detalle>`,
-		)
+				`<impuestos>${impuestosXml}</impuestos></detalle>`
+			);
+		})
 		.join('');
 
 	const extras: string[] = [];

@@ -91,12 +91,6 @@ export class InvoiceOrmEntity {
 
 	// Valores monetarios
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
-	subtotal_zero_tax: number; // Subtotal 0%
-
-	@Column('numeric', { precision: 12, scale: 2, default: 0 })
-	subtotal_taxable: number; // Subtotal gravado (15% o 5%)
-
-	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	subtotal: number; // Subtotal total sin impuestos
 
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
@@ -155,6 +149,9 @@ export class InvoiceOrmEntity {
 	@OneToMany(() => InvoiceDetailOrmEntity, (d) => d.invoice, { cascade: true })
 	details: InvoiceDetailOrmEntity[];
 
+	@OneToMany(() => InvoiceTaxOrmEntity, (t) => t.invoice, { cascade: true })
+	taxes: InvoiceTaxOrmEntity[];
+
 	@CreateDateColumn({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
 	created_at: Date;
 }
@@ -194,16 +191,136 @@ export class InvoiceDetailOrmEntity {
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	discount: number;
 
-	@Column('numeric', { precision: 5, scale: 2, default: 15 })
-	tax_rate: number; // Tarifa IVA (15%, 5%, 0%)
-
-	@Column('numeric', { precision: 12, scale: 2, default: 0 })
-	tax_value: number; // Valor calculado de IVA
+	// Unidades tributables opcionales para impuestos específicos (ICE específico / IRBPNR); si es null, usa quantity
+	@Column('numeric', { precision: 12, scale: 4, nullable: true })
+	tax_units: number | null;
 
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	subtotal: number; // (quantity * unit_price) - discount
 
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
-	total: number; // subtotal + tax_value
+	total: number; // subtotal + suma de impuestos de la línea
+
+	@OneToMany(() => InvoiceDetailTaxOrmEntity, (t) => t.invoice_detail, { cascade: true })
+	taxes: InvoiceDetailTaxOrmEntity[];
+}
+
+@Index(['company_id', 'invoice_id'])
+@Index(['invoice_detail_id'])
+@Entity('tab_invoice_detail_tax')
+export class InvoiceDetailTaxOrmEntity {
+	@PrimaryGeneratedColumn()
+	id: number;
+
+	@Column({ type: 'int' })
+	company_id: number;
+
+	@Column({ type: 'int' })
+	invoice_id: number;
+
+	@ManyToOne(() => InvoiceOrmEntity, { onDelete: 'CASCADE' })
+	@JoinColumn({ name: 'invoice_id' })
+	invoice: InvoiceOrmEntity;
+
+	@Column({ type: 'int' })
+	invoice_detail_id: number;
+
+	@ManyToOne(() => InvoiceDetailOrmEntity, (d) => d.taxes, { onDelete: 'CASCADE' })
+	@JoinColumn({ name: 'invoice_detail_id' })
+	invoice_detail: InvoiceDetailOrmEntity;
+
+	@Column({ type: 'int', nullable: true })
+	tax_catalog_id: number | null;
+
+	@Column({ length: 30 })
+	type: string;
+
+	@Column({ length: 200 })
+	description: string;
+
+	// Código de impuesto Tabla 16 SRI ('2', '3', '5', etc.)
+	@Column({ length: 10 })
+	sri_tax_code: string;
+
+	// Código de porcentaje / ICE SRI ('0', '4', '6', '7', '3011', '5001', etc.)
+	@Column({ length: 20 })
+	tax_code: string;
+
+	@Column('numeric', { precision: 10, scale: 4, default: 0 })
+	tax_rate: number;
+
+	@Column('numeric', { precision: 12, scale: 2, default: 0 })
+	tax_base: number;
+
+	@Column('numeric', { precision: 12, scale: 2, default: 0 })
+	tax_value: number;
+
+	@Column({ default: true })
+	enabled: boolean;
+
+	@Column({ default: false })
+	deleted: boolean;
+
+	@Column({ type: 'int', nullable: true })
+	created_by: number | null;
+
+	@Column({ type: 'int', nullable: true })
+	updated_by: number | null;
+
+	@CreateDateColumn({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
+	created_at: Date;
+}
+
+@Index(['company_id', 'invoice_id'])
+@Entity('tab_invoice_tax')
+export class InvoiceTaxOrmEntity {
+	@PrimaryGeneratedColumn()
+	id: number;
+
+	@Column({ type: 'int' })
+	company_id: number;
+
+	@Column({ type: 'int' })
+	invoice_id: number;
+
+	@ManyToOne(() => InvoiceOrmEntity, (inv) => inv.taxes, { onDelete: 'CASCADE' })
+	@JoinColumn({ name: 'invoice_id' })
+	invoice: InvoiceOrmEntity;
+
+	@Column({ length: 30 })
+	type: string;
+
+	@Column({ length: 200 })
+	description: string;
+
+	@Column({ length: 10 })
+	sri_tax_code: string;
+
+	@Column({ length: 20 })
+	tax_code: string;
+
+	@Column('numeric', { precision: 10, scale: 4, default: 0 })
+	tax_rate: number;
+
+	@Column('numeric', { precision: 12, scale: 2, default: 0 })
+	tax_base: number;
+
+	@Column('numeric', { precision: 12, scale: 2, default: 0 })
+	tax_value: number;
+
+	@Column({ default: true })
+	enabled: boolean;
+
+	@Column({ default: false })
+	deleted: boolean;
+
+	@Column({ type: 'int', nullable: true })
+	created_by: number | null;
+
+	@Column({ type: 'int', nullable: true })
+	updated_by: number | null;
+
+	@CreateDateColumn({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
+	created_at: Date;
 }
 
