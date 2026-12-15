@@ -1,6 +1,7 @@
 import { ModuleRepository } from '../../domain/repositories/module.repository';
 import { ModuleOrmEntity } from '../persistence/module.orm-entity';
 import { Module } from '../../domain/entities/module.entity';
+import { AccessControlService } from 'src/auth/access-control.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Injectable } from '@nestjs/common';
 import { Repository } from 'typeorm';
@@ -96,6 +97,18 @@ export class ModuleRepositoryImpl implements ModuleRepository {
 
 		const updated = await this.repo.findOne({ where: { id: modules.id } });
 		return this.toDomain(updated);
+	}
+
+	async reorder(ids: number[]): Promise<void> {
+		await this.repo.manager.transaction(async (manager) => {
+			const repo = manager.getRepository(ModuleOrmEntity);
+			for (let index = 0; index < ids.length; index++) {
+				await repo.update({ id: ids[index], deleted: false }, { order_index: index + 1 });
+			}
+		});
+
+		// Limpia la caché del menú de accesos para reflejar el nuevo orden inmediatamente
+		AccessControlService.clearCache();
 	}
 
 	private toDomain(entity: ModuleOrmEntity): Module {

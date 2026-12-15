@@ -1,6 +1,6 @@
 import { RolesRepository } from '../../domain/repositories/roles.repository';
 import { RolesOrmEntity, RoleModuleOrmEntity } from '../persistence/roles.orm-entity';
-import { SubscriptionsOrmEntity } from 'src/modules/subscriptions/infrastructure/persistence/subscriptions.orm-entity';
+import { CompanyModuleOrmEntity } from 'src/modules/company/infrastructure/persistence/company-module.orm-entity';
 import { AccessControlService } from 'src/auth/access-control.service';
 import { Roles, RoleAccessDetail } from '../../domain/entities/roles.entity';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -15,9 +15,26 @@ export class RolesRepositoryImpl implements RolesRepository {
 		private readonly repo: Repository<RolesOrmEntity>,
 		@InjectRepository(RoleModuleOrmEntity)
 		private readonly roleModuleRepo: Repository<RoleModuleOrmEntity>,
-		@InjectRepository(SubscriptionsOrmEntity)
-		private readonly subscriptionsRepo: Repository<SubscriptionsOrmEntity>,
+		@InjectRepository(CompanyModuleOrmEntity)
+		private readonly companyModuleRepo: Repository<CompanyModuleOrmEntity>,
 	) { }
+
+	private async getAllowedCompanyModuleSets(companyId: number): Promise<{
+		modIds: Set<number>;
+		subModIds: Set<number>;
+	}> {
+		const companyMods = await this.companyModuleRepo.find({
+			where: { company: { id: companyId }, deleted: false, enabled: true },
+			relations: ['module', 'subModule'],
+		});
+		const modIds = new Set<number>();
+		const subModIds = new Set<number>();
+		for (const cm of companyMods) {
+			if (cm.module?.id) modIds.add(Number(cm.module.id));
+			if (cm.subModule?.id) subModIds.add(Number(cm.subModule.id));
+		}
+		return { modIds, subModIds };
+	}
 
 	async create(roles: Roles): Promise<Roles> {
 		const finalCode = roles.code?.trim()
@@ -34,11 +51,20 @@ export class RolesRepositoryImpl implements RolesRepository {
 
 		const saved = await this.repo.save(entity);
 
+		const { modIds: allowedMods, subModIds: allowedSubs } =
+			await this.getAllowedCompanyModuleSets(roles.companyId);
+
 		await this.syncRoleAccess(
 			saved.id,
-			roles.moduleIds || [],
-			roles.subModuleIds || [],
-			roles.details,
+			(roles.moduleIds || []).filter((id) => allowedMods.has(Number(id))),
+			(roles.subModuleIds || []).filter((id) => allowedSubs.has(Number(id))),
+			roles.details?.filter((d) =>
+				d.subModuleId
+					? allowedSubs.has(Number(d.subModuleId))
+					: d.moduleId
+					? allowedMods.has(Number(d.moduleId))
+					: false,
+			),
 		);
 
 		const full = await this.findById(saved.id, roles.companyId);
@@ -152,78 +178,8 @@ export class RolesRepositoryImpl implements RolesRepository {
 			adminRole.is_company_admin = true;
 		}
 
-		// Obtener los módulos y submódulos activos de la suscripción de la empresa
-		const activeSubs = await this.subscriptionsRepo.find({
-			where: { company: { id: companyId }, deleted: false, enabled: true },
-			relations: ['subscriptionModules', 'subscriptionModules.module', 'subscriptionModules.subModule'],
-		});
-
-		const now = new Date();
-		const validSubs = activeSubs.filter((s) => {
-			if (!s.end_date) return true;
-			const end = new Date(s.end_date);
-			if (isNaN(end.getTime())) return true;
-			end.setHours(23, 59, 59, 999);
-			return end >= now;
-		});
-
-		const subModIds = new Set<number>();
-		const modIds = new Set<number>();
-		for (const sub of validSubs) {
-			for (const sm of sub.subscriptionModules || []) {
-				if (!sm.deleted && sm.enabled !== false) {
-					if (sm.module?.id) modIds.add(Number(sm.module.id));
-					if (sm.subModule?.id) subModIds.add(Number(sm.subModule.id));
-				}
-			}
-		}
-
-		// Si la empresa tiene suscripción válida pero sus subscriptionModules quedaron vacíos, auto-poblar según tab_plans_module
-		if (validSubs.length > 0 && modIds.size === 0) {
-			for (const sub of validSubs) {
-				const planId = sub.plan?.id || (sub as any).plan_id;
-				let targetMods: any[] = [];
-				if (planId) {
-					targetMods = await this.repo.manager.query(
-						'SELECT module_id FROM tab_plans_module WHERE plans_id = $1',
-						[planId],
-					);
-				}
-				let mIds = (targetMods || []).map((r: any) => Number(r.module_id));
-				let smIds: number[] = [];
-				if (mIds.length > 0) {
-					const subMods = await this.repo.manager.query(
-						'SELECT id FROM tab_sub_module WHERE module_id = ANY($1) AND (deleted = false OR deleted IS NULL)',
-						[mIds],
-					);
-					smIds = (subMods || []).map((r: any) => Number(r.id));
-				} else {
-					const allActiveMods = await this.repo.manager.query(
-						'SELECT id FROM tab_module WHERE enabled = true AND (deleted = false OR deleted IS NULL) ORDER BY id ASC',
-					);
-					mIds = (allActiveMods || []).map((m: any) => Number(m.id));
-					const allActiveSubMods = await this.repo.manager.query(
-						'SELECT id FROM tab_sub_module WHERE enabled = true AND (deleted = false OR deleted IS NULL) ORDER BY id ASC',
-					);
-					smIds = (allActiveSubMods || []).map((sm: any) => Number(sm.id));
-				}
-
-				for (const mid of mIds) {
-					await this.repo.manager.query(
-						'INSERT INTO tab_subscription_module (subscriptions_id, module_id, sub_module_id, enabled, deleted) VALUES ($1, $2, NULL, true, false)',
-						[sub.id, mid],
-					);
-					modIds.add(Number(mid));
-				}
-				for (const smId of smIds) {
-					await this.repo.manager.query(
-						'INSERT INTO tab_subscription_module (subscriptions_id, module_id, sub_module_id, enabled, deleted) VALUES ($1, NULL, $2, true, false)',
-						[sub.id, smId],
-					);
-					subModIds.add(Number(smId));
-				}
-			}
-		}
+		// Obtener los módulos y submódulos marcados en la empresa (tab_company_module)
+		const { modIds, subModIds } = await this.getAllowedCompanyModuleSets(companyId);
 
 		// Si el rol Administrador aún no tiene sincronizados todos los accesos de la suscripción, sincronizarlo
 		const currentActive = (adminRole.roleModules || []).filter((rm) => !rm.deleted && rm.enabled !== false && rm.has_access);
@@ -325,11 +281,20 @@ export class RolesRepositoryImpl implements RolesRepository {
 					await this.ensureCompanyAdminRoleSynced(roles.companyId);
 				}
 			} else {
+				const { modIds: allowedMods, subModIds: allowedSubs } =
+					await this.getAllowedCompanyModuleSets(roles.companyId);
+
 				await this.syncRoleAccess(
 					roles.id!,
-					roles.moduleIds || [],
-					roles.subModuleIds || [],
-					roles.details,
+					(roles.moduleIds || []).filter((id) => allowedMods.has(Number(id))),
+					(roles.subModuleIds || []).filter((id) => allowedSubs.has(Number(id))),
+					roles.details?.filter((d) =>
+						d.subModuleId
+							? allowedSubs.has(Number(d.subModuleId))
+							: d.moduleId
+							? allowedMods.has(Number(d.moduleId))
+							: false,
+					),
 				);
 			}
 		}

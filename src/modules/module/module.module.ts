@@ -1,6 +1,7 @@
 import { ModuleRepositoryImpl } from "./infrastructure/repositories/module.repository.impl";
 import { CreateModuleUseCase } from "./application/use-cases/create-module.use-case";
 import { UpdateModuleUseCase } from "./application/use-cases/update-module.use-case";
+import { ReorderModulesUseCase } from "./application/use-cases/reorder-module.use-case";
 import { ListModuleUseCase } from "./application/use-cases/list-module.use-case";
 import { ModuleOrmEntity } from "./infrastructure/persistence/module.orm-entity";
 import { GetModuleUseCase } from "./application/use-cases/get-module.use-case";
@@ -17,6 +18,7 @@ import { Module } from "@nestjs/common";
 		ListModuleUseCase,
 		GetModuleUseCase,
 		UpdateModuleUseCase,
+		ReorderModulesUseCase,
 		{
 			provide: ModuleRepository,
 			useClass: ModuleRepositoryImpl,

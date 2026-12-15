@@ -9,10 +9,7 @@ export const CLEAN_COMPANY_DEFAULT_KEEP: readonly string[] = [
 	'tab_branch_company',
 	'tab_emission_point',
 	'tab_emission_point_sequence',
-	'tab_subscriptions',
-	'tab_subscription_module',
-	'tab_plans',
-	'tab_plans_module',
+	'tab_company_module',
 	'tab_module',
 	'tab_sub_module',
 	'tab_taxes',
@@ -63,6 +60,24 @@ export interface TopologicalSortResult {
 
 export function quoteIdent(identifier: string): string {
 	return `"${String(identifier).replace(/"/g, '""')}"`;
+}
+
+export function mapCatalogModuleToCleanModule(
+	code: string | null | undefined,
+	description: string | null | undefined,
+): string | null {
+	const c = String(code || '').toUpperCase();
+	const d = String(description || '').toLowerCase();
+	if (c === 'MOD-001' || d.includes('venta') || d.includes('factur')) return 'Ventas y Facturación';
+	if (c === 'MOD-002' || d.includes('compra')) return 'Compras';
+	if (c === 'MOD-003' || d.includes('inventario')) return 'Inventario';
+	if (c === 'MOD-006' || d.includes('configuraci')) return 'Configuración y Sistema';
+	if (c === 'MOD-010' || d.includes('campeonato')) return 'Campeonato';
+	if (d.includes('contacto') || d.includes('cliente') || d.includes('proveedor')) return 'Contactos';
+	if (d.includes('talento') || d.includes('emplead') || d.includes('rrhh')) return 'Talento Humano';
+	if (d.includes('cita') || d.includes('agenda')) return 'Agenda y Citas';
+	if (d.includes('servicio') || d.includes('técnic') || d.includes('tecnic')) return 'Servicio Técnico';
+	return null;
 }
 
 export function inferModuleName(tableName: string): string {

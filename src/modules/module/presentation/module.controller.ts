@@ -1,6 +1,8 @@
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { CreateModuleUseCase } from "../application/use-cases/create-module.use-case";
 import { UpdateModuleUseCase } from "../application/use-cases/update-module.use-case";
+import { ReorderModulesUseCase } from "../application/use-cases/reorder-module.use-case";
+import { ReorderModulesDto } from "../application/dto/reorder-module.dto";
 import { ListModuleUseCase } from "../application/use-cases/list-module.use-case";
 import { GetModuleUseCase } from "../application/use-cases/get-module.use-case";
 import { CreateModuleDto } from "../application/dto/create-module.dto";
@@ -18,6 +20,7 @@ export class ModuleController {
 		private readonly listUseCase: ListModuleUseCase,
 		private readonly getUseCase: GetModuleUseCase,
 		private readonly updateUseCase: UpdateModuleUseCase,
+		private readonly reorderUseCase: ReorderModulesUseCase,
 	) { }
 
 	@UseGuards(SuperAdminGuard)
@@ -34,6 +37,13 @@ export class ModuleController {
 	@Get(':id')
 	get(@Param('id') id: number, @Req() req: any) {
 		return this.getUseCase.execute(Number(id));
+	}
+
+	// Va antes de ':id' para que 'reorder' no se tome como un id
+	@UseGuards(SuperAdminGuard)
+	@Patch('reorder')
+	reorder(@Body() dto: ReorderModulesDto) {
+		return this.reorderUseCase.execute(dto);
 	}
 
 	@UseGuards(SuperAdminGuard)

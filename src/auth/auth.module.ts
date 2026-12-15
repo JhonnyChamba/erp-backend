@@ -1,7 +1,7 @@
 import { UsersModule } from 'src/modules/users/users.module';
 import { ModuleOrmEntity } from 'src/modules/module/infrastructure/persistence/module.orm-entity';
 import { subModulesOrmEntity } from 'src/modules/sub-module/infrastructure/persistence/sub-module.orm-entity';
-import { SubscriptionsOrmEntity } from 'src/modules/subscriptions/infrastructure/persistence/subscriptions.orm-entity';
+import { CompanyModuleOrmEntity } from 'src/modules/company/infrastructure/persistence/company-module.orm-entity';
 import { RolesOrmEntity, RoleModuleOrmEntity } from 'src/modules/roles/infrastructure/persistence/roles.orm-entity';
 import { UserCompanyOrmEntity } from 'src/modules/user-company/infrastructure/persistence/user-company.orm-entity';
 import { UsersOrmEntity } from 'src/modules/users/infrastructure/persistence/users.orm-entity';
@@ -25,7 +25,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
     TypeOrmModule.forFeature([
       ModuleOrmEntity,
       subModulesOrmEntity,
-      SubscriptionsOrmEntity,
+      CompanyModuleOrmEntity,
       RolesOrmEntity,
       RoleModuleOrmEntity,
       UserCompanyOrmEntity,

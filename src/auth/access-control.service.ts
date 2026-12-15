@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ModuleOrmEntity } from 'src/modules/module/infrastructure/persistence/module.orm-entity';
 import { subModulesOrmEntity } from 'src/modules/sub-module/infrastructure/persistence/sub-module.orm-entity';
-import { SubscriptionsOrmEntity } from 'src/modules/subscriptions/infrastructure/persistence/subscriptions.orm-entity';
+import { CompanyModuleOrmEntity } from 'src/modules/company/infrastructure/persistence/company-module.orm-entity';
 import { RolesOrmEntity, RoleModuleOrmEntity } from 'src/modules/roles/infrastructure/persistence/roles.orm-entity';
 import { UserCompanyOrmEntity } from 'src/modules/user-company/infrastructure/persistence/user-company.orm-entity';
 import { UsersOrmEntity } from 'src/modules/users/infrastructure/persistence/users.orm-entity';
@@ -52,8 +52,8 @@ export class AccessControlService {
 		private readonly moduleRepo: Repository<ModuleOrmEntity>,
 		@InjectRepository(subModulesOrmEntity)
 		private readonly subModuleRepo: Repository<subModulesOrmEntity>,
-		@InjectRepository(SubscriptionsOrmEntity)
-		private readonly subscriptionsRepo: Repository<SubscriptionsOrmEntity>,
+		@InjectRepository(CompanyModuleOrmEntity)
+		private readonly companyModuleRepo: Repository<CompanyModuleOrmEntity>,
 		@InjectRepository(RolesOrmEntity)
 		private readonly rolesRepo: Repository<RolesOrmEntity>,
 		@InjectRepository(RoleModuleOrmEntity)
@@ -192,36 +192,22 @@ export class AccessControlService {
 			}),
 		]);
 
-		// Consultar la suscripción activa de la empresa para determinar los módulos contratados
-		const activeSubs = await this.subscriptionsRepo.find({
+		// Consultar los módulos y submódulos asignados directamente a la empresa (tab_company_module)
+		const companyModules = await this.companyModuleRepo.find({
 			where: { company: { id: targetCompanyId }, deleted: false, enabled: true },
-			relations: ['subscriptionModules', 'subscriptionModules.module', 'subscriptionModules.subModule'],
+			relations: ['module', 'subModule'],
 		});
 
-		const now = new Date();
-		const validSubs = activeSubs.filter((s) => {
-			if (!s.end_date) return true;
-			const end = new Date(s.end_date);
-			if (isNaN(end.getTime())) return true;
-			end.setHours(23, 59, 59, 999);
-			return end >= now;
-		});
-
-		const hasActiveSubscription = validSubs.length > 0;
-		const isExpired = activeSubs.length > 0 && !hasActiveSubscription;
+		const hasActiveSubscription = companyModules.length > 0;
 		const subscriptionStatus: 'active' | 'no_subscription' | 'expired' = hasActiveSubscription
 			? 'active'
-			: isExpired
-			? 'expired'
 			: 'no_subscription';
 
 		const subscriptionMessage = hasActiveSubscription
-			? 'Suscripción activa'
-			: isExpired
-			? 'La suscripción de la empresa ha expirado.'
-			: 'La empresa no cuenta con una suscripción activa.';
+			? 'Módulos de empresa activos'
+			: 'La empresa no tiene módulos asignados.';
 
-		// Si la empresa NO tiene suscripción activa o vigente, NO tiene módulos ni acceso al ERP
+		// Si la empresa NO tiene módulos marcados, NO tiene acceso al ERP
 		if (!hasActiveSubscription) {
 			const noSubResult: UserCompanyAccessResponse = {
 				companyId: targetCompanyId,
@@ -232,7 +218,7 @@ export class AccessControlService {
 				subscriptionMessage,
 				roleId: null,
 				roleCode: isSuperAdmin ? 'SUPER-ADMIN' : null,
-				roleName: isSuperAdmin ? 'Super Admin' : 'Sin Suscripción',
+				roleName: isSuperAdmin ? 'Super Admin' : 'Sin Módulos',
 				moduleCodes: [],
 				subModuleCodes: [],
 				allowedUrls: [],
@@ -248,12 +234,10 @@ export class AccessControlService {
 		const subscribedModIds = new Set<number>();
 		const subscribedSubModIds = new Set<number>();
 
-		for (const sub of validSubs) {
-			for (const sm of sub.subscriptionModules || []) {
-				if (!sm.deleted && sm.enabled !== false) {
-					if (sm.module?.id) subscribedModIds.add(Number(sm.module.id));
-					if (sm.subModule?.id) subscribedSubModIds.add(Number(sm.subModule.id));
-				}
+		for (const cm of companyModules) {
+			if (!cm.deleted && cm.enabled !== false) {
+				if (cm.module?.id) subscribedModIds.add(Number(cm.module.id));
+				if (cm.subModule?.id) subscribedSubModIds.add(Number(cm.subModule.id));
 			}
 		}
 

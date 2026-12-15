@@ -44,6 +44,7 @@ describe('CompanyCleanService', () => {
 						{ table_name: 'tab_invoice' },
 						{ table_name: 'tab_invoice_detail' },
 						{ table_name: 'tab_emission_point_sequence' },
+						{ table_name: 'tab_campeonato_teams' },
 					]);
 				}
 				if (sql.includes('information_schema.columns')) {
@@ -51,7 +52,11 @@ describe('CompanyCleanService', () => {
 						{ table_name: 'tab_invoice', column_name: 'company_id' },
 						{ table_name: 'tab_invoice_detail', column_name: 'invoice_id' },
 						{ table_name: 'tab_emission_point_sequence', column_name: 'company_id' },
+						{ table_name: 'tab_campeonato_teams', column_name: 'company_id' },
 					]);
+				}
+				if (sql.includes('tab_company_module')) {
+					return Promise.resolve([{ code: 'MOD-001', description: 'Ventas y Facturación' }]);
 				}
 				if (sql.includes('pg_constraint')) {
 					return Promise.resolve([
@@ -180,6 +185,16 @@ describe('CompanyCleanService', () => {
 				{ id: 1, name: 'Admin' },
 			),
 		).rejects.toThrow(BadRequestException);
+	});
+
+	it('en getPlan lista solo las tablas de los módulos habilitados en el plan/suscripción de la empresa', async () => {
+		const { service } = createService();
+		const plan = await service.getPlan(5);
+		const tableNames = plan.tables.map((t) => t.table);
+
+		expect(tableNames).toContain('tab_invoice');
+		expect(tableNames).toContain('tab_invoice_detail');
+		expect(tableNames).not.toContain('tab_campeonato_teams');
 	});
 
 	it('ejecuta DELETE en orden topológico (hija antes que padre) dentro de una transacción y registra auditoría', async () => {

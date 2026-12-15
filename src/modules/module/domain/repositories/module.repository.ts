@@ -8,4 +8,5 @@ export abstract class ModuleRepository {
   }>;
   abstract findById(id: number): Promise<Module | null>;
   abstract update(branch: Module): Promise<Module>;
+  abstract reorder(ids: number[]): Promise<void>;
 }

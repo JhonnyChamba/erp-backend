@@ -17,6 +17,7 @@ import {
 	CatalogTableColumn,
 	CleanPlanTableItem,
 	discoverCompanyTables,
+	mapCatalogModuleToCleanModule,
 	NEVER_CLEAN_TABLES,
 	quoteIdent,
 	sortTablesForDeletion,
@@ -36,6 +37,7 @@ const SRI_DOCUMENT_TABLES = [
 const STALE_IN_PROGRESS_MINUTES = 30;
 
 export interface AuthenticatedAdminUser {
+	user_id?: number;
 	id?: number;
 	sub?: number;
 	name?: string;
@@ -124,6 +126,32 @@ export class CompanyCleanService {
 		};
 	}
 
+	private async loadCompanyPlanModules(companyId: number): Promise<Set<string>> {
+		const rows = (await this.dataSource.query(
+			`
+			SELECT DISTINCT m."code", m."description"
+			FROM "tab_company_module" cm
+			LEFT JOIN "tab_sub_module" sub
+				ON sub."id" = cm."sub_module_id"
+			JOIN "tab_module" m
+				ON m."id" = COALESCE(cm."module_id", sub."module_id")
+				AND m."enabled" = true
+				AND m."deleted" = false
+			WHERE cm."company_id" = $1
+				AND cm."enabled" = true
+				AND cm."deleted" = false
+		`,
+			[companyId],
+		)) as Array<{ code: string; description: string }>;
+
+		const allowed = new Set<string>();
+		for (const r of rows) {
+			const mapped = mapCatalogModuleToCleanModule(r.code, r.description);
+			if (mapped) allowed.add(mapped);
+		}
+		return allowed;
+	}
+
 	private async countAuthorizedSriDocuments(
 		companyId: number,
 		publicTableSet: Set<string>,
@@ -155,7 +183,12 @@ export class CompanyCleanService {
 		});
 
 		const { publicTables, columns, foreignKeys } = await this.loadCatalogMetadata();
-		const discovered = discoverCompanyTables(publicTables, columns, foreignKeys);
+		const allowedModules = await this.loadCompanyPlanModules(companyId);
+		const allDiscovered = discoverCompanyTables(publicTables, columns, foreignKeys);
+		const discovered =
+			allowedModules.size > 0
+				? allDiscovered.filter((t) => allowedModules.has(t.module))
+				: [];
 
 		const countsByTable = new Map<string, number>();
 		for (const meta of discovered) {
@@ -230,7 +263,12 @@ export class CompanyCleanService {
 		}
 
 		const { publicTables, columns, foreignKeys } = await this.loadCatalogMetadata();
-		const discovered = discoverCompanyTables(publicTables, columns, foreignKeys);
+		const allowedModules = await this.loadCompanyPlanModules(dto.company_id);
+		const allDiscovered = discoverCompanyTables(publicTables, columns, foreignKeys);
+		const discovered =
+			allowedModules.size > 0
+				? allDiscovered.filter((t) => allowedModules.has(t.module))
+				: [];
 		const keepSet = new Set<string>([...(dto.keep_tables || []), ...NEVER_CLEAN_TABLES]);
 
 		const tablesToClean = discovered.filter((d) => !keepSet.has(d.table));
@@ -276,11 +314,25 @@ export class CompanyCleanService {
 		}
 
 		// Crear registro de historial IN_PROGRESS en conexión aparte (fuera de la transacción de borrado)
-		const userId = Number(user?.id ?? user?.sub ?? 0);
-		const userName =
-			user?.full_name || user?.name || user?.username || user?.email || `Usuario #${userId}`;
+		const userId = Number(user?.user_id ?? user?.id ?? user?.sub ?? 0);
+		let userName =
+			user?.full_name || user?.name || user?.username || user?.email || '';
+		if (!userName && userId > 0) {
+			const userRows = (await this.dataSource.query(
+				`SELECT "name_user", "last_name_user", "email" FROM "tab_users" WHERE "id" = $1 LIMIT 1`,
+				[userId],
+			)) as Array<{ name_user?: string; last_name_user?: string; email?: string }>;
+			const u = userRows?.[0];
+			if (u) {
+				userName =
+					`${u.name_user || ''} ${u.last_name_user || ''}`.trim() ||
+					u.email ||
+					'';
+			}
+		}
+		if (!userName) userName = `Usuario #${userId}`;
 
-		const tempCode = `LIM-TMP-${Date.now()}`;
+		const tempCode = `T-${Date.now()}`;
 		const historyDraft = this.historyRepo.create({
 			code: tempCode,
 			company_id: company.id,

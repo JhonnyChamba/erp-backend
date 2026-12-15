@@ -91,51 +91,32 @@ export class ListUserCompanyUseCase {
 		const compIds = items.map((i) => i.company?.id || i.id).filter(Boolean);
 		if (!compIds.length) return items;
 
-		const now = new Date();
-		const subs: any[] = await this.companyRepo.manager.query(
-			`SELECT s.id, s.company_id, s.begin_date, s.end_date, s.enabled, p.description as plan_name
-			 FROM tab_subscriptions s
-			 LEFT JOIN tab_plans p ON p.id = s.plan_id
-			 WHERE s.company_id = ANY($1) AND s.deleted = false
-			 ORDER BY s.id DESC`,
+		const rows: any[] = await this.companyRepo.manager.query(
+			`SELECT company_id, COUNT(*)::int as cnt
+			 FROM tab_company_module
+			 WHERE company_id = ANY($1) AND deleted = false AND enabled = true
+			 GROUP BY company_id`,
 			[compIds],
 		);
 
 		return items.map((item) => {
 			const cId = Number(item.company?.id || item.id);
-			const compSubs = subs.filter((s: any) => Number(s.company_id) === cId);
-			const activeSub = compSubs.find((s: any) => {
-				if (s.enabled === false) return false;
-				if (!s.end_date) return true;
-				const end = new Date(s.end_date);
-				if (isNaN(end.getTime())) return true;
-				end.setHours(23, 59, 59, 999);
-				return end >= now;
-			});
+			const match = rows.find((r: any) => Number(r.company_id) === cId);
+			const hasModules = Boolean(match && Number(match.cnt) > 0);
 
-			let subscriptionInfo: any;
-			if (activeSub) {
-				subscriptionInfo = {
-					hasActiveSubscription: true,
-					status: 'active',
-					planName: activeSub.plan_name,
-					endDate: activeSub.end_date,
-				};
-			} else if (compSubs.length > 0) {
-				subscriptionInfo = {
-					hasActiveSubscription: false,
-					status: 'expired',
-					planName: compSubs[0].plan_name,
-					endDate: compSubs[0].end_date,
-				};
-			} else {
-				subscriptionInfo = {
-					hasActiveSubscription: false,
-					status: 'no_subscription',
-					planName: null,
-					endDate: null,
-				};
-			}
+			const subscriptionInfo = hasModules
+				? {
+						hasActiveSubscription: true,
+						status: 'active',
+						planName: 'Módulos Activos',
+						endDate: null,
+					}
+				: {
+						hasActiveSubscription: false,
+						status: 'no_subscription',
+						planName: null,
+						endDate: null,
+					};
 
 			return {
 				...item,

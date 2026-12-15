@@ -1,7 +1,7 @@
 import { CompanyRepository } from '../../domain/repositories/company.repository';
 import { CompanyOrmEntity } from '../persistence/company.orm-entity';
+import { CompanyModuleOrmEntity } from '../persistence/company-module.orm-entity';
 import { RolesOrmEntity, RoleModuleOrmEntity } from 'src/modules/roles/infrastructure/persistence/roles.orm-entity';
-import { SubscriptionsOrmEntity } from 'src/modules/subscriptions/infrastructure/persistence/subscriptions.orm-entity';
 import { CustomerOrmEntity, SellerOrmEntity } from 'src/modules/contacts/infrastructure/persistence/contacts.orm-entity';
 import { InventoryWarehouseOrmEntity } from 'src/modules/inventory/infrastructure/persistence/inventory.orm-entity';
 import { BranchCompanyOrmEntity } from 'src/modules/branch-company/infrastructure/persistence/branch-company.orm-entity';
@@ -25,8 +25,8 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 		private readonly rolesRepo: Repository<RolesOrmEntity>,
 		@InjectRepository(RoleModuleOrmEntity)
 		private readonly roleModuleRepo: Repository<RoleModuleOrmEntity>,
-		@InjectRepository(SubscriptionsOrmEntity)
-		private readonly subscriptionsRepo: Repository<SubscriptionsOrmEntity>,
+		@InjectRepository(CompanyModuleOrmEntity)
+		private readonly companyModuleRepo: Repository<CompanyModuleOrmEntity>,
 		@InjectRepository(CustomerOrmEntity)
 		private readonly customerRepo: Repository<CustomerOrmEntity>,
 		@InjectRepository(SellerOrmEntity)
@@ -137,21 +137,17 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 			adminRole.is_company_admin = true;
 		}
 
-		// Si la empresa ya tiene suscripción activa, asignar todos sus módulos y submódulos en true al rol Administrador
-		const activeSubs = await this.subscriptionsRepo.find({
+		// Si la empresa ya tiene módulos asignados en tab_company_module, asignar todos al rol Administrador
+		const activeCompanyMods = await this.companyModuleRepo.find({
 			where: { company: { id: companyId }, deleted: false, enabled: true },
-			relations: ['subscriptionModules', 'subscriptionModules.module', 'subscriptionModules.subModule'],
+			relations: ['module', 'subModule'],
 		});
 
 		const modIds = new Set<number>();
 		const subModIds = new Set<number>();
-		for (const sub of activeSubs) {
-			for (const sm of sub.subscriptionModules || []) {
-				if (!sm.deleted && sm.enabled !== false) {
-					if (sm.module?.id) modIds.add(Number(sm.module.id));
-					if (sm.subModule?.id) subModIds.add(Number(sm.subModule.id));
-				}
-			}
+		for (const cm of activeCompanyMods) {
+			if (cm.module?.id) modIds.add(Number(cm.module.id));
+			if (cm.subModule?.id) subModIds.add(Number(cm.subModule.id));
 		}
 
 		if (modIds.size > 0 || subModIds.size > 0) {

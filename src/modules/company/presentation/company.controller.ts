@@ -3,9 +3,12 @@ import { ForbiddenException } from "@nestjs/common";
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { CreateCompanyUseCase } from "../application/use-cases/create-company.use-case";
 import { UpdateCompanyUseCase } from "../application/use-cases/update-company.use-case";
-import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { ListCompanyUseCase } from "../application/use-cases/list-company.use-case";
 import { GetCompanyUseCase } from "../application/use-cases/get-company.use-case";
+import { GetCompanyModulesUseCase } from "../application/use-cases/get-company-modules.use-case";
+import { UpdateCompanyModulesUseCase } from "../application/use-cases/update-company-modules.use-case";
+import { UpdateCompanyModulesDto } from "../application/dto/update-company-modules.dto";
 import { InspectCertUseCase, InspectCertDto } from "../application/use-cases/inspect-cert.use-case";
 import { CreateCompanyDto } from "../application/dto/create-company.dto";
 import { UpdateCompanyDto } from "../application/dto/update-company.dto";
@@ -23,6 +26,8 @@ export class CompanyController {
 		private readonly getUseCase: GetCompanyUseCase,
 		private readonly updateUseCase: UpdateCompanyUseCase,
 		private readonly inspectCertUseCase: InspectCertUseCase,
+		private readonly getCompanyModulesUseCase: GetCompanyModulesUseCase,
+		private readonly updateCompanyModulesUseCase: UpdateCompanyModulesUseCase,
 		private readonly accessControlService: AccessControlService,
 	) { }
 
@@ -41,6 +46,22 @@ export class CompanyController {
 	@Get()
 	list(@Query() query: ListCompanyDto, @Req() req: any) {
 		return this.listUseCase.execute(query, req.user);
+	}
+
+	@Get(':id/modules')
+	async getModules(@Param('id') id: number, @Req() req: any) {
+		await this.assertCompanyAccess(req.user, Number(id));
+		return this.getCompanyModulesUseCase.execute(Number(id));
+	}
+
+	@UseGuards(SuperAdminGuard)
+	@Put(':id/modules')
+	async updateModules(
+		@Param('id') id: number,
+		@Body() dto: UpdateCompanyModulesDto,
+		@Req() req: any,
+	) {
+		return this.updateCompanyModulesUseCase.execute(Number(id), dto, req.user);
 	}
 
 	@Get(':id')
