@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, Index } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, OneToMany, JoinColumn, Index } from 'typeorm';
 import { CompanyOrmEntity } from '../../../company/infrastructure/persistence/company.orm-entity';
 import { TaxOrmEntity } from '../../../configuration/infrastructure/persistence/tax.orm-entity';
 
@@ -41,8 +41,11 @@ export class InventoryItemOrmEntity {
 	@JoinColumn({ name: 'vat_tax_id' })
 	vat_tax: TaxOrmEntity | null;
 
-	@Column({ type: 'jsonb', default: () => "'[]'" })
-	extra_tax_ids: number[];
+	@Column('numeric', { precision: 12, scale: 4, default: 1 })
+	tax_units_per_unit: number;
+
+	@OneToMany(() => InventoryItemTaxOrmEntity, (link) => link.item)
+	extra_tax_links: InventoryItemTaxOrmEntity[];
 
 	@Column('numeric', { precision: 12, scale: 2, default: 0 })
 	stock_current: number;
@@ -109,8 +112,11 @@ export class InventoryServiceOrmEntity {
 	@JoinColumn({ name: 'vat_tax_id' })
 	vat_tax: TaxOrmEntity | null;
 
-	@Column({ type: 'jsonb', default: () => "'[]'" })
-	extra_tax_ids: number[];
+	@Column('numeric', { precision: 12, scale: 4, default: 1 })
+	tax_units_per_unit: number;
+
+	@OneToMany(() => InventoryServiceTaxOrmEntity, (link) => link.service)
+	extra_tax_links: InventoryServiceTaxOrmEntity[];
 
 	@Column({ length: 80, nullable: true })
 	estimated_duration: string;
@@ -174,8 +180,11 @@ export class InventorySubcontractOrmEntity {
 	@JoinColumn({ name: 'vat_tax_id' })
 	vat_tax: TaxOrmEntity | null;
 
-	@Column({ type: 'jsonb', default: () => "'[]'" })
-	extra_tax_ids: number[];
+	@Column('numeric', { precision: 12, scale: 4, default: 1 })
+	tax_units_per_unit: number;
+
+	@OneToMany(() => InventorySubcontractTaxOrmEntity, (link) => link.subcontract)
+	extra_tax_links: InventorySubcontractTaxOrmEntity[];
 
 	@Column({ default: false })
 	includes_materials: boolean;
@@ -355,8 +364,11 @@ export class ItemOrmEntity {
 	@JoinColumn({ name: 'vat_tax_id' })
 	vat_tax: TaxOrmEntity | null;
 
-	@Column({ type: 'jsonb', default: () => "'[]'" })
-	extra_tax_ids: number[];
+	@Column('numeric', { precision: 12, scale: 4, default: 1 })
+	tax_units_per_unit: number;
+
+	@OneToMany(() => ItemTaxOrmEntity, (link) => link.item)
+	extra_tax_links: ItemTaxOrmEntity[];
 
 	@Column({ default: true })
 	ind_active: boolean;
@@ -483,6 +495,105 @@ export class InventoryMovementOrmEntity {
 
 	@Column({ nullable: true })
 	created_user_id: number;
+
+	@CreateDateColumn({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
+	created_at: Date;
+}
+
+/**
+ * 9. TABLAS RELACIONALES DE IMPUESTOS ADICIONALES POR CONCEPTO DE INVENTARIO
+ */
+@Index(['item_id', 'tax_id'], { unique: true })
+@Entity('tab_inventory_item_tax')
+export class InventoryItemTaxOrmEntity {
+	@PrimaryGeneratedColumn()
+	id: number;
+
+	@Column({ type: 'int' })
+	item_id: number;
+
+	@ManyToOne(() => InventoryItemOrmEntity, (i) => i.extra_tax_links, { onDelete: 'CASCADE' })
+	@JoinColumn({ name: 'item_id' })
+	item: InventoryItemOrmEntity;
+
+	@Column({ type: 'int' })
+	tax_id: number;
+
+	@ManyToOne(() => TaxOrmEntity, { onDelete: 'RESTRICT' })
+	@JoinColumn({ name: 'tax_id' })
+	tax: TaxOrmEntity;
+
+	@CreateDateColumn({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
+	created_at: Date;
+}
+
+@Index(['service_id', 'tax_id'], { unique: true })
+@Entity('tab_inventory_service_tax')
+export class InventoryServiceTaxOrmEntity {
+	@PrimaryGeneratedColumn()
+	id: number;
+
+	@Column({ type: 'int' })
+	service_id: number;
+
+	@ManyToOne(() => InventoryServiceOrmEntity, (s) => s.extra_tax_links, { onDelete: 'CASCADE' })
+	@JoinColumn({ name: 'service_id' })
+	service: InventoryServiceOrmEntity;
+
+	@Column({ type: 'int' })
+	tax_id: number;
+
+	@ManyToOne(() => TaxOrmEntity, { onDelete: 'RESTRICT' })
+	@JoinColumn({ name: 'tax_id' })
+	tax: TaxOrmEntity;
+
+	@CreateDateColumn({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
+	created_at: Date;
+}
+
+@Index(['subcontract_id', 'tax_id'], { unique: true })
+@Entity('tab_inventory_subcontract_tax')
+export class InventorySubcontractTaxOrmEntity {
+	@PrimaryGeneratedColumn()
+	id: number;
+
+	@Column({ type: 'int' })
+	subcontract_id: number;
+
+	@ManyToOne(() => InventorySubcontractOrmEntity, (s) => s.extra_tax_links, { onDelete: 'CASCADE' })
+	@JoinColumn({ name: 'subcontract_id' })
+	subcontract: InventorySubcontractOrmEntity;
+
+	@Column({ type: 'int' })
+	tax_id: number;
+
+	@ManyToOne(() => TaxOrmEntity, { onDelete: 'RESTRICT' })
+	@JoinColumn({ name: 'tax_id' })
+	tax: TaxOrmEntity;
+
+	@CreateDateColumn({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
+	created_at: Date;
+}
+
+@Index(['item_id', 'tax_id'], { unique: true })
+@Entity('tab_item_tax')
+export class ItemTaxOrmEntity {
+	@PrimaryGeneratedColumn()
+	id: number;
+
+	@Column({ type: 'int' })
+	item_id: number;
+
+	@ManyToOne(() => ItemOrmEntity, (i) => i.extra_tax_links, { onDelete: 'CASCADE' })
+	@JoinColumn({ name: 'item_id' })
+	item: ItemOrmEntity;
+
+	@Column({ type: 'int' })
+	tax_id: number;
+
+	@ManyToOne(() => TaxOrmEntity, { onDelete: 'RESTRICT' })
+	@JoinColumn({ name: 'tax_id' })
+	tax: TaxOrmEntity;
 
 	@CreateDateColumn({ type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
 	created_at: Date;

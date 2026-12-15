@@ -87,6 +87,10 @@ export class CreateCreditNoteDto {
 
 	@IsOptional()
 	@IsString()
+	idempotency_key?: string;
+
+	@IsOptional()
+	@IsString()
 	customer_id_type?: string;
 
 	@IsOptional()

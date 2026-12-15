@@ -1,13 +1,53 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
+import helmet from 'helmet';
+import { json, urlencoded } from 'express';
 import { assertSecretsKeyConfigured } from './common/crypto/secret-crypto';
 
 let cachedServer: any;
 
+function assertProductionSecurityConfig(): string[] {
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+  const envOrigins = (process.env.FRONTEND_URL || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  if (isProd) {
+    if (envOrigins.length === 0 || envOrigins.some((o) => o === '*' || o.includes('*'))) {
+      throw new Error(
+        'Configuración insegura: en producción debes definir FRONTEND_URL con orígenes exactos (sin comodines *).',
+      );
+    }
+    const throttleLimit = Number(process.env.THROTTLE_LIMIT ?? 120);
+    const throttleTtl = Number(process.env.THROTTLE_TTL_MS ?? 60000);
+    if (!Number.isFinite(throttleLimit) || throttleLimit <= 0 || !Number.isFinite(throttleTtl) || throttleTtl <= 0) {
+      throw new Error(
+        'Configuración insegura: THROTTLE_LIMIT y THROTTLE_TTL_MS deben ser mayores a 0 en producción.',
+      );
+    }
+  }
+
+  return envOrigins;
+}
+
 async function createApp() {
   assertSecretsKeyConfigured();
+  const envOrigins = assertProductionSecurityConfig();
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+
   const app = await NestFactory.create(AppModule, { abortOnError: false });
+
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+
+  const bodyLimit = process.env.BODY_LIMIT || '5mb';
+  app.use(json({ limit: bodyLimit }));
+  app.use(urlencoded({ extended: true, limit: bodyLimit }));
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -18,24 +58,14 @@ async function createApp() {
     }),
   );
 
-  const envOrigins = (process.env.FRONTEND_URL || '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  const defaultOrigins = [
-    'http://localhost:5173',
-    'http://localhost:3000',
-    'https://deskounta.vercel.app',
-  ];
+  const devOrigins = isProd
+    ? []
+    : ['http://localhost:5173', 'http://localhost:3000'];
 
   app.enableCors({
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
-      if (defaultOrigins.includes(origin) || envOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      if (origin.endsWith('.vercel.app')) {
+      if (devOrigins.includes(origin) || envOrigins.includes(origin)) {
         return callback(null, true);
       }
       // Origen no permitido: la respuesta sale sin cabeceras CORS y el navegador la bloquea.

@@ -94,6 +94,10 @@ export class CreateRetentionDto {
 
 	@IsOptional()
 	@IsString()
+	idempotency_key?: string;
+
+	@IsOptional()
+	@IsString()
 	@MaxLength(2)
 	support_doc_type?: string;
 

@@ -1,3 +1,5 @@
+jest.mock('pdfkit', () => jest.fn());
+
 import { BadRequestException } from '@nestjs/common';
 import { InvoiceService } from './invoice.service';
 
@@ -88,7 +90,7 @@ describe('InvoiceService - validación de impuestos por línea', () => {
 			{} as any,
 			{} as any,
 			{ findOne: jest.fn().mockResolvedValue({ id: 1, auto_send_sri: false }) } as any,
-			{} as any,
+			{ registerExit: jest.fn().mockResolvedValue(undefined) } as any,
 			{} as any,
 			taxService,
 			dataSource,
@@ -144,5 +146,63 @@ describe('InvoiceService - validación de impuestos por línea', () => {
 		await expect(service.create(baseDto([999]) as any, 1)).rejects.toThrow(
 			/no existe, está inactivo o fue eliminado/i,
 		);
+	});
+
+	it('calcula factura con línea cuyo artículo trae ICE + tax_units y otra línea con impuesto agregado', async () => {
+		const IRBPNR = {
+			id: 5,
+			code: 'IRBPNR-5001',
+			type: 'IRBPNR',
+			sri_tax_code: '5',
+			sri_percentage_code: '5001',
+			description: 'IRBPNR',
+			percentage: 0,
+			calculation_method: 'SPECIFIC_PER_UNIT',
+			unit_amount: 0.02,
+			base_type: 'UNITS',
+			applies_to_vat_base: false,
+			receives_prior_tax_base: false,
+			calculation_order: 30,
+			status: 'ACTIVO',
+			deleted: false,
+		};
+		const service = makeService([IVA_15, ICE_A, IRBPNR]);
+		// Línea 1: 2 cajas a $10 c/u = $20 + ICE 10% ($2) + IVA 15% sobre $22 ($3.30) = $25.30
+		// Línea 2: 1 unidad a $100 + IVA 15% ($15) + IRBPNR (tax_units=24 -> $0.48) = $115.48
+		const result = await service.create(
+			{
+				branchId: 1,
+				customer_id_type: '07',
+				customer_id_number: '9999999999999',
+				customer_name: 'CONSUMIDOR FINAL',
+				details: [
+					{
+						item_type: 'ITEM',
+						item_id: 10,
+						warehouse_id: 1,
+						description: 'Bebida con ICE',
+						quantity: 2,
+						unit_price: 10,
+						discount: 0,
+						tax_ids: [1, 3],
+					},
+					{
+						item_type: 'ITEM',
+						item_id: 11,
+						warehouse_id: 1,
+						description: 'Caja 24 botellas',
+						quantity: 1,
+						unit_price: 100,
+						discount: 0,
+						tax_units: 24,
+						tax_ids: [1, 5],
+					},
+				],
+			} as any,
+			1,
+		);
+
+		expect(Number(result.total)).toBe(140.78);
+		expect(Number(result.tax_total)).toBe(20.78);
 	});
 });

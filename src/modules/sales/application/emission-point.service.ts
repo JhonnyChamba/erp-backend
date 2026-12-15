@@ -134,7 +134,7 @@ export class EmissionPointService {
 			}
 
 			return await manager.findOne(EmissionPointOrmEntity, {
-				where: { id: savedPoint.id },
+				where: { id: savedPoint.id, company: { id: companyId } },
 				relations: ['branch', 'sequences'],
 				order: { sequences: { id: 'ASC' } },
 			});
@@ -323,7 +323,7 @@ export class EmissionPointService {
 
 			if (point) {
 				const seq = await manager.findOne(EmissionPointSequenceOrmEntity, {
-					where: { emission_point: { id: point.id }, document_type: documentType },
+					where: { emission_point: { id: point.id }, document_type: documentType, company: { id: companyId } },
 				});
 
 				if (seq) {

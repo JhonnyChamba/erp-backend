@@ -149,6 +149,33 @@ export class CreditNoteOrmEntity {
 	@Column({ type: 'text', nullable: true, select: false })
 	sri_response_xml: string | null;
 
+	@Column({ type: 'int', default: 0 })
+	sri_retry_count: number;
+
+	@Column({ type: 'timestamp', nullable: true })
+	sri_last_checked_at: Date | null;
+
+	@Column({ type: 'varchar', length: 100, nullable: true })
+	idempotency_key: string | null;
+
+	@Column({ type: 'varchar', length: 20, nullable: true })
+	email_status: string | null;
+
+	@Column({ type: 'timestamp', nullable: true })
+	email_sent_at: Date | null;
+
+	@Column({ type: 'varchar', length: 180, nullable: true })
+	email_recipient: string | null;
+
+	@Column({ type: 'text', nullable: true })
+	email_last_error: string | null;
+
+	@Column({ type: 'int', default: 0 })
+	email_attempts: number;
+
+	@Column({ type: 'timestamp', nullable: true })
+	email_next_retry_at: Date | null;
+
 	@Column({ nullable: true })
 	created_by: number;
 

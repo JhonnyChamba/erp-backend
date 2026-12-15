@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateInventoryItemDto {
@@ -82,6 +82,18 @@ export class CreateInventoryItemDto {
 	@IsInt({ each: true })
 	@IsOptional()
 	extraTaxIds?: number[];
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	taxUnitsPerUnit?: number;
 
 	@Type(() => Number)
 	@IsNumber()
@@ -218,6 +230,18 @@ export class UpdateInventoryItemDto {
 
 	@Type(() => Number)
 	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	taxUnitsPerUnit?: number;
+
+	@Type(() => Number)
+	@IsNumber()
 	@IsOptional()
 	stock_current?: number;
 
@@ -335,6 +359,18 @@ export class CreateInventoryServiceDto {
 	@IsOptional()
 	extraTaxIds?: number[];
 
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	taxUnitsPerUnit?: number;
+
 	@IsString()
 	@IsOptional()
 	estimated_duration?: string;
@@ -423,6 +459,18 @@ export class UpdateInventoryServiceDto {
 	@IsInt({ each: true })
 	@IsOptional()
 	extraTaxIds?: number[];
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	taxUnitsPerUnit?: number;
 
 	@IsString()
 	@IsOptional()
@@ -533,6 +581,18 @@ export class CreateInventorySubcontractDto {
 	@IsOptional()
 	extraTaxIds?: number[];
 
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	taxUnitsPerUnit?: number;
+
 	@IsBoolean()
 	@IsOptional()
 	includes_materials?: boolean;
@@ -641,6 +701,18 @@ export class UpdateInventorySubcontractDto {
 	@IsInt({ each: true })
 	@IsOptional()
 	extraTaxIds?: number[];
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	taxUnitsPerUnit?: number;
 
 	@IsBoolean()
 	@IsOptional()
@@ -926,6 +998,12 @@ export class CreateUnifiedItemDto {
 	@IsOptional()
 	extra_tax_ids?: number[];
 
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
+
 	@IsBoolean()
 	@IsOptional()
 	ind_active?: boolean;
@@ -1006,6 +1084,12 @@ export class UpdateUnifiedItemDto {
 	@IsInt({ each: true })
 	@IsOptional()
 	extra_tax_ids?: number[];
+
+	@Type(() => Number)
+	@IsNumber()
+	@Min(0.0001)
+	@IsOptional()
+	tax_units_per_unit?: number;
 
 	@IsBoolean()
 	@IsOptional()

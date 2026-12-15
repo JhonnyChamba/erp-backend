@@ -100,6 +100,10 @@ export class CreateInvoiceDto {
 	issue_date?: string;
 
 	@IsString()
+	@IsOptional()
+	idempotency_key?: string;
+
+	@IsString()
 	@IsNotEmpty()
 	customer_id_type: string;
 

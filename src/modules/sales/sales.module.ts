@@ -21,6 +21,10 @@ import { RetentionService } from './application/retention.service';
 import { PurchaseLiquidationService } from './application/purchase-liquidation.service';
 import { EmissionPointService } from './application/emission-point.service';
 import { SriDocumentFlowService } from './application/sri-document-flow.service';
+import { SriDocumentLogService } from './application/sri-document-log.service';
+import { SriAuthorizationPollerService } from './application/sri-authorization-poller.service';
+import { SriDocumentLogOrmEntity } from './infrastructure/persistence/sri-document-log.orm-entity';
+import { SriCronController } from './presentation/sri-cron.controller';
 import { InvoiceController } from './presentation/invoice.controller';
 import { CreditNoteController } from './presentation/credit-note.controller';
 import { RetentionController } from './presentation/retention.controller';
@@ -50,6 +54,7 @@ import { ConfigurationModule } from '../configuration/configuration.module';
 			BranchCompanyOrmEntity,
 			InventoryItemOrmEntity,
 			CompanyOrmEntity,
+			SriDocumentLogOrmEntity,
 		]),
 		InventoryModule,
 		ConfigurationModule,
@@ -60,6 +65,7 @@ import { ConfigurationModule } from '../configuration/configuration.module';
 		RetentionController,
 		PurchaseLiquidationController,
 		EmissionPointController,
+		SriCronController,
 	],
 	providers: [
 		InvoiceService,
@@ -68,6 +74,8 @@ import { ConfigurationModule } from '../configuration/configuration.module';
 		PurchaseLiquidationService,
 		EmissionPointService,
 		SriDocumentFlowService,
+		SriDocumentLogService,
+		SriAuthorizationPollerService,
 	],
 	exports: [
 		InvoiceService,
@@ -76,6 +84,7 @@ import { ConfigurationModule } from '../configuration/configuration.module';
 		PurchaseLiquidationService,
 		EmissionPointService,
 		SriDocumentFlowService,
+		SriDocumentLogService,
 	],
 })
 export class SalesModule {}

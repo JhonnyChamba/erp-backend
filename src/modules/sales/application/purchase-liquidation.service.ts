@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { randomInt } from 'crypto';
@@ -12,7 +12,17 @@ import { CreatePurchaseLiquidationDto } from './dto/create-purchase-liquidation.
 import { decryptSecret } from 'src/common/crypto/secret-crypto';
 import { buildPurchaseLiquidationXml, isSupportedIvaRate, todayInEcuador } from './sri-xml.builder';
 import { loadP12, signXadesBes } from './sri-signer';
-import { sleep, sriAuthorization, sriReception, SriEnvironment, SriMessage } from './sri-client';
+import {
+	isAlreadyRegisteredAccessKeyError,
+	sleep,
+	sriAuthorization,
+	SriCommunicationError,
+	sriReception,
+	SriEnvironment,
+	SriMessage,
+} from './sri-client';
+import { SriDocumentLogService } from './sri-document-log.service';
+import { VoucherMailService } from 'src/modules/mail/voucher-mail.service';
 
 const LIQUIDATION_SEQUENCE_TYPE = 'LIQUIDACIONES DE COMPRA';
 
@@ -27,6 +37,10 @@ export class PurchaseLiquidationService {
 		private readonly companyRepo: Repository<CompanyOrmEntity>,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
+		@Optional()
+		private readonly sriLogService?: SriDocumentLogService,
+		@Optional()
+		private readonly voucherMailService?: VoucherMailService,
 	) {}
 
 	/**
@@ -149,9 +163,20 @@ export class PurchaseLiquidationService {
 		return liq;
 	}
 
-	async create(companyId: number, userId: number, dto: CreatePurchaseLiquidationDto) {
+	async create(companyId: number, userId: number, dto: CreatePurchaseLiquidationDto, idempotencyKey?: string) {
 		if (!dto.details || dto.details.length === 0) {
 			throw new BadRequestException('Debe agregar al menos un detalle en la liquidación de compra.');
+		}
+
+		const resolvedKey = (idempotencyKey || (dto as any).idempotency_key || '').trim() || undefined;
+		if (resolvedKey) {
+			const existing = await this.liquidationRepo.findOne({
+				where: { company_id: companyId, idempotency_key: resolvedKey, deleted: false },
+				relations: ['details'],
+			});
+			if (existing) {
+				return existing;
+			}
 		}
 		const company = await this.companyRepo.findOne({ where: { id: companyId } });
 		if (!company) throw new NotFoundException('Empresa no encontrada.');
@@ -264,6 +289,19 @@ export class PurchaseLiquidationService {
 			return created;
 		});
 
+		if (resolvedKey) {
+			await this.liquidationRepo.update({ id: saved.id }, { idempotency_key: resolvedKey });
+		}
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'PURCHASE_LIQUIDATION',
+			documentId: saved.id,
+			previousStatus: null,
+			newStatus: saved.sri_status || 'NOT_SENT',
+			sriMessage: 'Liquidación de compra creada en el sistema.',
+			source: 'USER',
+		});
+
 		if (company.auto_send_sri) {
 			try {
 				await this.sendToSri(saved.id, companyId);
@@ -331,24 +369,74 @@ export class PurchaseLiquidationService {
 		);
 
 		const env: SriEnvironment = company.sri_environment === '2' ? '2' : '1';
-		const receptionRes = await sriReception(signedXml, env);
+		const prevStatus = liq.sri_status || 'NOT_SENT';
+		let receptionRes;
+		try {
+			receptionRes = await sriReception(signedXml, env);
+		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: e.message, tipo: 'ERROR' }];
+				await this.liquidationRepo.update(
+					{ id, company_id: companyId },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg as any[], sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'PURCHASE_LIQUIDATION',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: e.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', e.message, msg);
+			}
+			throw new BadRequestException(e?.message || 'No se pudo enviar la liquidación de compra al SRI.');
+		}
+
 		if (receptionRes.estado === 'DEVUELTA') {
+			const messages = receptionRes.mensajes || [];
+			if (isAlreadyRegisteredAccessKeyError(messages)) {
+				await this.liquidationRepo.update(
+					{ id, company_id: companyId },
+					{ sri_status: 'IN_PROCESS' },
+				);
+				return this.checkSriAuthorization(id, companyId, 2);
+			}
 			await this.liquidationRepo.update(
-				{ id },
-				{ sri_status: 'NOT_AUTHORIZED', sri_messages: (receptionRes.mensajes || []) as any[] },
+				{ id, company_id: companyId },
+				{ sri_status: 'RETURNED', sri_messages: messages as any[], sri_response_xml: receptionRes.rawXml || null },
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'PURCHASE_LIQUIDATION',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'RETURNED',
+				sriMessage: messages?.[0]?.mensaje || 'Comprobante devuelto por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(
 				id,
-				'NOT_AUTHORIZED',
-				receptionRes.mensajes?.[0]?.mensaje || 'Comprobante devuelto por el SRI.',
-				receptionRes.mensajes || [],
+				'RETURNED',
+				messages?.[0]?.mensaje || 'Comprobante devuelto por el SRI.',
+				messages,
 			);
 		}
 
 		await this.liquidationRepo.update(
-			{ id },
-			{ sri_status: 'IN_PROCESS', sri_messages: (receptionRes.mensajes || []) as any[] },
+			{ id, company_id: companyId },
+			{ sri_status: 'IN_PROCESS', sri_messages: (receptionRes.mensajes || []) as any[], sri_response_xml: receptionRes.rawXml || null },
 		);
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'PURCHASE_LIQUIDATION',
+			documentId: id,
+			previousStatus: prevStatus,
+			newStatus: 'IN_PROCESS',
+			sriMessage: 'Liquidación recibida por el SRI.',
+			source: 'USER',
+		});
 
 		await sleep(2000);
 		try {
@@ -382,17 +470,39 @@ export class PurchaseLiquidationService {
 		const company = await this.companyRepo.findOne({ where: { id: companyId } });
 		const env: SriEnvironment = company?.sri_environment === '2' ? '2' : '1';
 
+		const prevStatus = liq.sri_status || 'NOT_SENT';
 		let authRes;
-		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-			authRes = await sriAuthorization(liq.access_key, env);
-			if (authRes.estado === 'AUTORIZADO' || authRes.estado === 'NO AUTORIZADO') break;
-			if (attempt < maxAttempts) await sleep(2000);
+		try {
+			for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+				authRes = await sriAuthorization(liq.access_key, env);
+				if (authRes.estado === 'AUTORIZADO' || authRes.estado === 'NO AUTORIZADO') break;
+				if (attempt < maxAttempts) await sleep(2000);
+			}
+		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: e.message, tipo: 'ERROR' }];
+				await this.liquidationRepo.update(
+					{ id, company_id: companyId },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg as any[], sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'PURCHASE_LIQUIDATION',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: e.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', e.message, msg);
+			}
+			throw new BadRequestException(e?.message || 'No se pudo consultar la autorización en el SRI.');
 		}
 
 		if (authRes.estado === 'AUTORIZADO') {
 			const authDate = authRes.fechaAutorizacion ? new Date(authRes.fechaAutorizacion) : new Date();
 			await this.liquidationRepo.update(
-				{ id },
+				{ id, company_id: companyId },
 				{
 					status: 'AUTHORIZED',
 					sri_status: 'AUTHORIZED',
@@ -400,8 +510,19 @@ export class PurchaseLiquidationService {
 					sri_authorization_date: authDate,
 					sri_messages: authRes.mensajes || [],
 					sri_response_xml: authRes.rawXml || null,
+					sri_last_checked_at: new Date(),
 				},
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'PURCHASE_LIQUIDATION',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'AUTHORIZED',
+				sriMessage: 'Liquidación de compra autorizada por el SRI.',
+				source: 'USER',
+			});
+			this.voucherMailService?.scheduleAutoEmail('PURCHASE_LIQUIDATION', id, companyId);
 			return this.buildSriResult(
 				id,
 				'AUTHORIZED',
@@ -414,13 +535,23 @@ export class PurchaseLiquidationService {
 
 		if (authRes.estado === 'NO AUTORIZADO') {
 			await this.liquidationRepo.update(
-				{ id },
+				{ id, company_id: companyId },
 				{
 					sri_status: 'NOT_AUTHORIZED',
 					sri_messages: authRes.mensajes || [],
 					sri_response_xml: authRes.rawXml || null,
+					sri_last_checked_at: new Date(),
 				},
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'PURCHASE_LIQUIDATION',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'NOT_AUTHORIZED',
+				sriMessage: authRes.mensajes?.[0]?.mensaje || 'No autorizado por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(
 				id,
 				'NOT_AUTHORIZED',

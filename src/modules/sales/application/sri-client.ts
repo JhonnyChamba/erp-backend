@@ -10,6 +10,25 @@
  */
 
 export type SriEnvironment = '1' | '2'; // 1 pruebas, 2 producción
+export type SriErrorKind = 'NETWORK_ERROR' | 'SRI_REJECTED' | 'INVALID_RESPONSE';
+
+export class SriCommunicationError extends Error {
+	constructor(
+		message: string,
+		public readonly kind: SriErrorKind,
+	) {
+		super(message);
+		this.name = 'SriCommunicationError';
+	}
+}
+
+export function isAlreadyRegisteredAccessKeyError(mensajes: SriMessage[] = []): boolean {
+	return mensajes.some((m) => {
+		const id = String(m.identificador || '').trim();
+		const text = `${m.mensaje || ''} ${m.informacionAdicional || ''}`.toUpperCase();
+		return id === '43' || text.includes('CLAVE DE ACCESO REGISTRADA');
+	});
+}
 
 export interface SriMessage {
 	identificador: string;
@@ -97,13 +116,24 @@ async function soapPost(url: string, body: string): Promise<string> {
 		const text = await response.text();
 		if (!response.ok) {
 			const fault = tagText(text, 'faultstring');
-			throw new Error(`El SRI respondió HTTP ${response.status}${fault ? `: ${fault}` : ''}.`);
+			throw new SriCommunicationError(
+				`El SRI respondió HTTP ${response.status}${fault ? `: ${fault}` : ''}.`,
+				'INVALID_RESPONSE',
+			);
+		}
+		if (!text || !text.includes('<')) {
+			throw new SriCommunicationError('El SRI devolvió una respuesta vacía o inválida.', 'INVALID_RESPONSE');
 		}
 		return text;
 	} catch (e: any) {
-		if (e?.name === 'AbortError') throw new Error('El SRI no respondió a tiempo (timeout). Intenta de nuevo en unos minutos.');
-		if (e?.message?.startsWith('El SRI respondió')) throw e;
-		throw new Error(`No se pudo conectar con el SRI: ${e?.message || e}`);
+		if (e instanceof SriCommunicationError) throw e;
+		if (e?.name === 'AbortError') {
+			throw new SriCommunicationError(
+				'El SRI no respondió a tiempo (timeout). Intenta de nuevo en unos minutos.',
+				'NETWORK_ERROR',
+			);
+		}
+		throw new SriCommunicationError(`No se pudo conectar con el SRI: ${e?.message || e}`, 'NETWORK_ERROR');
 	} finally {
 		clearTimeout(timer);
 	}

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { randomInt } from 'crypto';
@@ -10,7 +10,17 @@ import { CreateRetentionDto } from './dto/create-retention.dto';
 import { decryptSecret } from 'src/common/crypto/secret-crypto';
 import { buildRetentionXml, todayInEcuador } from './sri-xml.builder';
 import { loadP12, signXadesBes } from './sri-signer';
-import { sleep, sriAuthorization, sriReception, SriEnvironment, SriMessage } from './sri-client';
+import {
+	isAlreadyRegisteredAccessKeyError,
+	sleep,
+	sriAuthorization,
+	SriCommunicationError,
+	sriReception,
+	SriEnvironment,
+	SriMessage,
+} from './sri-client';
+import { SriDocumentLogService } from './sri-document-log.service';
+import { VoucherMailService } from 'src/modules/mail/voucher-mail.service';
 
 const RETENTION_SEQUENCE_TYPE = 'COMPROBANTES DE RETENCIÓN';
 
@@ -27,6 +37,10 @@ export class RetentionService {
 		private readonly companyRepo: Repository<CompanyOrmEntity>,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
+		@Optional()
+		private readonly sriLogService?: SriDocumentLogService,
+		@Optional()
+		private readonly voucherMailService?: VoucherMailService,
 	) {}
 
 	/**
@@ -137,9 +151,20 @@ export class RetentionService {
 		return `${now[1]}/${now[0]}`;
 	}
 
-	async create(dto: CreateRetentionDto, companyId: number, userId?: number) {
+	async create(dto: CreateRetentionDto, companyId: number, userId?: number, idempotencyKey?: string) {
 		if (!dto.details || dto.details.length === 0) {
 			throw new BadRequestException('El comprobante de retención debe tener al menos un impuesto retenido.');
+		}
+
+		const resolvedKey = (idempotencyKey || (dto as any).idempotency_key || '').trim() || undefined;
+		if (resolvedKey) {
+			const existing = await this.retentionRepo.findOne({
+				where: { company: { id: companyId }, idempotency_key: resolvedKey, deleted: false },
+				relations: ['details'],
+			});
+			if (existing) {
+				return existing;
+			}
 		}
 
 		const company = await this.companyRepo.findOne({ where: { id: companyId, deleted: false } });
@@ -277,6 +302,19 @@ export class RetentionService {
 			return persisted;
 		});
 
+		if (resolvedKey) {
+			await this.retentionRepo.update({ id: saved.id }, { idempotency_key: resolvedKey });
+		}
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'RETENTION',
+			documentId: saved.id,
+			previousStatus: null,
+			newStatus: saved.sri_status || 'NOT_SENT',
+			sriMessage: 'Comprobante de retención creado en el sistema.',
+			source: 'USER',
+		});
+
 		// Envío automático al SRI si la empresa tiene activado auto_send_sri y firma .p12
 		if (company.auto_send_sri) {
 			try {
@@ -393,27 +431,70 @@ export class RetentionService {
 		}
 
 		const env: SriEnvironment = company.sri_environment === '2' ? '2' : '1';
+		const prevStatus = ret.sri_status || 'NOT_SENT';
 		let receptionRes;
 		try {
 			receptionRes = await sriReception(signedXml, env);
 		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: e.message, tipo: 'ERROR' }];
+				await this.retentionRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg, sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'RETENTION',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: e.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', e.message, msg);
+			}
 			throw new BadRequestException(e?.message || 'No se pudo enviar el comprobante de retención al SRI.');
 		}
 
 		const sentAt = new Date();
 		if (receptionRes.estado !== 'RECIBIDA') {
 			const messages = receptionRes.mensajes || [];
+			if (isAlreadyRegisteredAccessKeyError(messages)) {
+				await this.retentionRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'IN_PROCESS', sri_sent_at: sentAt },
+				);
+				return this.checkSriAuthorization(id, companyId, 2);
+			}
 			await this.retentionRepo.update(
-				{ id },
+				{ id, company: { id: companyId } },
 				{ sri_status: 'RETURNED', sri_sent_at: sentAt, sri_messages: messages, sri_response_xml: receptionRes.rawXml || null },
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'RETENTION',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'RETURNED',
+				sriMessage: messages?.[0]?.mensaje || 'Comprobante de retención devuelto por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(id, 'RETURNED', 'El SRI devolvió el comprobante de retención por inconsistencias.', messages);
 		}
 
 		await this.retentionRepo.update(
-			{ id },
+			{ id, company: { id: companyId } },
 			{ sri_status: 'IN_PROCESS', sri_sent_at: sentAt, sri_messages: receptionRes.mensajes || [], sri_response_xml: receptionRes.rawXml || null },
 		);
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'RETENTION',
+			documentId: id,
+			previousStatus: prevStatus,
+			newStatus: 'IN_PROCESS',
+			sriMessage: 'Retención recibida por el SRI.',
+			source: 'USER',
+		});
 
 		await sleep(2000);
 		try {
@@ -447,17 +528,39 @@ export class RetentionService {
 		const company = await this.companyRepo.findOne({ where: { id: companyId } });
 		const env: SriEnvironment = company?.sri_environment === '2' ? '2' : '1';
 
+		const prevStatus = ret.sri_status || 'NOT_SENT';
 		let authRes;
-		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-			authRes = await sriAuthorization(ret.access_key, env);
-			if (authRes.estado === 'AUTORIZADO' || authRes.estado === 'NO AUTORIZADO') break;
-			if (attempt < maxAttempts) await sleep(2000);
+		try {
+			for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+				authRes = await sriAuthorization(ret.access_key, env);
+				if (authRes.estado === 'AUTORIZADO' || authRes.estado === 'NO AUTORIZADO') break;
+				if (attempt < maxAttempts) await sleep(2000);
+			}
+		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: e.message, tipo: 'ERROR' }];
+				await this.retentionRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg, sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'RETENTION',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: e.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', e.message, msg);
+			}
+			throw new BadRequestException(e?.message || 'No se pudo consultar la autorización en el SRI.');
 		}
 
 		if (authRes.estado === 'AUTORIZADO') {
 			const authDate = authRes.fechaAutorizacion ? new Date(authRes.fechaAutorizacion) : new Date();
 			await this.retentionRepo.update(
-				{ id },
+				{ id, company: { id: companyId } },
 				{
 					status: 'AUTHORIZED',
 					sri_status: 'AUTHORIZED',
@@ -465,8 +568,19 @@ export class RetentionService {
 					sri_authorization_date: authDate,
 					sri_messages: authRes.mensajes || [],
 					sri_response_xml: authRes.rawXml || null,
+					sri_last_checked_at: new Date(),
 				},
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'RETENTION',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'AUTHORIZED',
+				sriMessage: 'Comprobante de retención autorizado por el SRI.',
+				source: 'USER',
+			});
+			this.voucherMailService?.scheduleAutoEmail('RETENTION', id, companyId);
 			return this.buildSriResult(
 				id,
 				'AUTHORIZED',
@@ -479,13 +593,23 @@ export class RetentionService {
 
 		if (authRes.estado === 'NO AUTORIZADO') {
 			await this.retentionRepo.update(
-				{ id },
+				{ id, company: { id: companyId } },
 				{
 					sri_status: 'NOT_AUTHORIZED',
 					sri_messages: authRes.mensajes || [],
 					sri_response_xml: authRes.rawXml || null,
+					sri_last_checked_at: new Date(),
 				},
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'RETENTION',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'NOT_AUTHORIZED',
+				sriMessage: authRes.mensajes?.[0]?.mensaje || 'No autorizado por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(
 				id,
 				'NOT_AUTHORIZED',

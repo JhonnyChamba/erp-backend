@@ -81,6 +81,10 @@ export class CreatePurchaseLiquidationDto {
 	@IsString()
 	notes?: string;
 
+	@IsOptional()
+	@IsString()
+	idempotency_key?: string;
+
 	@IsArray()
 	@ValidateNested({ each: true })
 	@Type(() => CreatePurchaseLiquidationDetailDto)

@@ -1,6 +1,7 @@
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { CreateUsersUseCase } from 'src/modules/users/application/use-cases/create-users.use-case';
 import { Controller, Post, Patch, Body, Get, Query, Headers, Req, UseGuards, NotFoundException } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UsersOrmEntity } from 'src/modules/users/infrastructure/persistence/users.orm-entity';
@@ -30,9 +31,16 @@ export class AuthController {
 		return this.createUsersUseCase.execute(body, req.user);
 	}
 
+	@Throttle({
+		default: {
+			limit: Number(process.env.THROTTLE_LOGIN_LIMIT || 10),
+			ttl: Number(process.env.THROTTLE_LOGIN_TTL_MS || 60000),
+		},
+	})
 	@Post('login')
-	async login(@Body() body: LoginDto) {
-		return this.authService.login(body.email, body.password);
+	async login(@Body() body: LoginDto, @Req() req: any) {
+		const ip = req?.ips?.length ? req.ips[0] : req?.ip || null;
+		return this.authService.login(body.email, body.password, ip);
 	}
 
 	/** Datos básicos del usuario autenticado (perfil). No incluye la contraseña. */

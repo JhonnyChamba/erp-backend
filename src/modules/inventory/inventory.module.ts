@@ -3,10 +3,14 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import {
 	InventoryCategoryOrmEntity,
 	InventoryItemOrmEntity,
+	InventoryItemTaxOrmEntity,
 	InventoryServiceOrmEntity,
+	InventoryServiceTaxOrmEntity,
 	InventorySubcontractOrmEntity,
+	InventorySubcontractTaxOrmEntity,
 	InventoryWarehouseOrmEntity,
 	ItemOrmEntity,
+	ItemTaxOrmEntity,
 	InventoryBalanceOrmEntity,
 	InventoryMovementOrmEntity,
 } from './infrastructure/persistence/inventory.orm-entity';
@@ -18,11 +22,15 @@ import { ConfigurationModule } from '../configuration/configuration.module';
 	imports: [
 		TypeOrmModule.forFeature([
 			InventoryItemOrmEntity,
+			InventoryItemTaxOrmEntity,
 			InventoryServiceOrmEntity,
+			InventoryServiceTaxOrmEntity,
 			InventorySubcontractOrmEntity,
+			InventorySubcontractTaxOrmEntity,
 			InventoryCategoryOrmEntity,
 			InventoryWarehouseOrmEntity,
 			ItemOrmEntity,
+			ItemTaxOrmEntity,
 			InventoryBalanceOrmEntity,
 			InventoryMovementOrmEntity,
 		]),

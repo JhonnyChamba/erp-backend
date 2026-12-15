@@ -8,10 +8,14 @@ export interface CompanyFiscalData {
 	tax_regime?: string;
 	sri_environment?: string;
 	auto_send_sri?: boolean;
+	auto_send_email?: boolean;
 	default_establishment?: string;
 	default_emission_point?: string;
 	cert_file_name?: string;
 	cert_expires_at?: string;
+	cert_days_remaining?: number | null;
+	cert_expiring_soon?: boolean;
+	cert_expired?: boolean;
 	has_certificate?: boolean;
 	smtp_host?: string;
 	smtp_port?: number;

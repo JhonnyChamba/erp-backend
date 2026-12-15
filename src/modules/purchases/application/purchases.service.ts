@@ -157,7 +157,7 @@ export class PurchasesService {
 			}
 
 			return await manager.findOne(PurchaseOrmEntity, {
-				where: { id: savedPurchase.id },
+				where: { id: savedPurchase.id, company: { id: companyId } },
 				relations: ['details'],
 			});
 		});

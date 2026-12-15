@@ -67,6 +67,12 @@ export class UsersOrmEntity {
 	@Column({ type: 'text', nullable: true })
 	photo_url: string | null;
 
+	@Column({ type: 'int', default: 0 })
+	failed_login_attempts: number;
+
+	@Column({ type: 'timestamp', nullable: true })
+	locked_until: Date | null;
+
 	@CreateDateColumn({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
 	created_at: Date;
 }

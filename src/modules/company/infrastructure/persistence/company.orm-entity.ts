@@ -49,6 +49,9 @@ export class CompanyOrmEntity {
 	@Column({ default: false })
 	auto_send_sri: boolean; // true = automático al emitir comprobantes, false = manual
 
+	@Column({ default: true })
+	auto_send_email: boolean; // true = envía RIDE + XML al correo del comprador al autorizarse
+
 	@Column({ type: 'varchar', length: 3, default: '001' })
 	default_establishment: string;
 

@@ -4,13 +4,18 @@ import { DataSource, EntityManager, Repository } from 'typeorm';
 import Decimal from 'decimal.js';
 import { randomUUID } from 'crypto';
 import { TaxService } from 'src/modules/configuration/application/tax.service';
+import { TaxOrmEntity } from 'src/modules/configuration/infrastructure/persistence/tax.orm-entity';
 import {
 	InventoryCategoryOrmEntity,
 	InventoryItemOrmEntity,
+	InventoryItemTaxOrmEntity,
 	InventoryServiceOrmEntity,
+	InventoryServiceTaxOrmEntity,
 	InventorySubcontractOrmEntity,
+	InventorySubcontractTaxOrmEntity,
 	InventoryWarehouseOrmEntity,
 	ItemOrmEntity,
+	ItemTaxOrmEntity,
 	InventoryBalanceOrmEntity,
 	InventoryMovementOrmEntity,
 } from '../infrastructure/persistence/inventory.orm-entity';
@@ -60,42 +65,103 @@ export class InventoryService {
 	private async resolveInventoryTaxes(
 		vatTaxIdInput?: number | null,
 		extraTaxIdsInput?: number[],
-	): Promise<{ vat_tax_id: number | null; extra_tax_ids: number[] }> {
+	): Promise<{ vat_tax_id: number; extra_tax_ids: number[] }> {
 		const vatTaxId =
 			vatTaxIdInput !== undefined && vatTaxIdInput !== null && Number(vatTaxIdInput) > 0
 				? Number(vatTaxIdInput)
 				: null;
-		const extraTaxIds = Array.isArray(extraTaxIdsInput)
-			? Array.from(new Set(extraTaxIdsInput.map(Number).filter((id) => Number.isFinite(id) && id > 0)))
+		if (!vatTaxId) {
+			throw new BadRequestException('Debe seleccionar un impuesto IVA válido (vat_tax_id).');
+		}
+
+		const rawExtras = Array.isArray(extraTaxIdsInput)
+			? extraTaxIdsInput.map(Number).filter((id) => Number.isFinite(id) && id > 0)
 			: [];
+		const extraTaxIds = Array.from(new Set(rawExtras));
+		if (extraTaxIds.length !== rawExtras.length) {
+			throw new BadRequestException('No se permiten impuestos adicionales repetidos.');
+		}
 
 		if (this.taxService) {
-			const idsToCheck = [...(vatTaxId ? [vatTaxId] : []), ...extraTaxIds];
-			if (idsToCheck.length > 0) {
-				const rows = await this.taxService.findEnabledByIds(idsToCheck);
-				const byId = new Map(rows.map((r) => [r.id, r]));
-				if (vatTaxId) {
-					const vat = byId.get(vatTaxId);
-					if (!vat) {
-						throw new BadRequestException(`El impuesto IVA ID ${vatTaxId} no existe o está inactivo.`);
-					}
-					if (String(vat.sri_tax_code) !== '2') {
-						throw new BadRequestException(`El impuesto "${vat.description}" no corresponde a IVA (código SRI '2').`);
-					}
+			const idsToCheck = [vatTaxId, ...extraTaxIds];
+			const rows = await this.taxService.findEnabledByIds(idsToCheck);
+			const byId = new Map(rows.map((r) => [r.id, r]));
+
+			const vat = byId.get(vatTaxId);
+			if (!vat) {
+				throw new BadRequestException(`El impuesto IVA ID ${vatTaxId} no existe o está inactivo.`);
+			}
+			if (String(vat.sri_tax_code) !== '2') {
+				throw new BadRequestException(`El impuesto "${vat.description}" no corresponde a IVA (código SRI '2').`);
+			}
+
+			const seenSriCodes = new Set<string>();
+			for (const eid of extraTaxIds) {
+				const extra = byId.get(eid);
+				if (!extra) {
+					throw new BadRequestException(`El impuesto adicional ID ${eid} no existe o está inactivo.`);
 				}
-				for (const eid of extraTaxIds) {
-					const extra = byId.get(eid);
-					if (!extra) {
-						throw new BadRequestException(`El impuesto adicional ID ${eid} no existe o está inactivo.`);
-					}
-					if (String(extra.sri_tax_code) === '2') {
-						throw new BadRequestException(`El impuesto "${extra.description}" es IVA; debe asignarse como vat_tax_id.`);
-					}
+				const code = String(extra.sri_tax_code);
+				if (code === '2') {
+					throw new BadRequestException(`El impuesto "${extra.description}" es IVA; debe asignarse como vat_tax_id.`);
 				}
+				if (seenSriCodes.has(code)) {
+					throw new BadRequestException(
+						`No puede asignar más de un impuesto adicional con el mismo código SRI (${code}).`,
+					);
+				}
+				seenSriCodes.add(code);
 			}
 		}
 
 		return { vat_tax_id: vatTaxId, extra_tax_ids: extraTaxIds };
+	}
+
+	private async syncExtraTaxLinks(
+		manager: EntityManager,
+		joinEntity: any,
+		fkCol: string,
+		entityId: number,
+		extraTaxIds: number[],
+	): Promise<void> {
+		await manager.delete(joinEntity, { [fkCol]: entityId });
+		if (extraTaxIds.length > 0) {
+			const rows = extraTaxIds.map((taxId) =>
+				manager.create(joinEntity, { [fkCol]: entityId, tax_id: taxId }),
+			);
+			await manager.save(joinEntity, rows);
+		}
+	}
+
+	private serializeTaxSummary(tax?: TaxOrmEntity | null) {
+		if (!tax) return null;
+		return {
+			id: tax.id,
+			code: tax.code,
+			type: tax.type,
+			sri_tax_code: tax.sri_tax_code,
+			sri_percentage_code: tax.sri_percentage_code,
+			description: tax.description,
+			percentage: Number(tax.percentage || 0),
+			calculation_method: tax.calculation_method,
+			unit_amount: Number(tax.unit_amount || 0),
+			base_type: tax.base_type,
+			applies_to_vat_base: Boolean(tax.applies_to_vat_base),
+			receives_prior_tax_base: Boolean(tax.receives_prior_tax_base),
+			calculation_order: Number(tax.calculation_order || 20),
+			verified: tax.verified !== false,
+			status: tax.status,
+		};
+	}
+
+	private extractExtraTaxes(links?: Array<{ tax_id: number; tax?: TaxOrmEntity | null }>) {
+		const validLinks = Array.isArray(links) ? links : [];
+		const extraTaxes = validLinks
+			.map((l) => this.serializeTaxSummary(l.tax))
+			.filter((t): t is NonNullable<ReturnType<InventoryService['serializeTaxSummary']>> => Boolean(t))
+			.sort((a, b) => a.calculation_order - b.calculation_order || a.id - b.id);
+		const extraTaxIds = extraTaxes.length > 0 ? extraTaxes.map((t) => t.id) : validLinks.map((l) => l.tax_id);
+		return { extraTaxes, extraTaxIds };
 	}
 
 	private async generateNextCode(
@@ -142,7 +208,7 @@ export class InventoryService {
 	async listItems(companyId: number) {
 		const rows = await this.itemRepo.find({
 			where: { company: { id: companyId }, deleted: false },
-			relations: ['company', 'vat_tax'],
+			relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
 			order: { id: 'DESC' },
 		});
 		return rows.map((r) => this.mapItem(r));
@@ -180,7 +246,7 @@ export class InventoryService {
 				cost_price: Number(dto.cost_price ?? dto.costPrice ?? 0),
 				sale_price: Number(dto.sale_price ?? dto.salePrice ?? 0),
 				vat_tax_id: resolvedTaxes.vat_tax_id,
-				extra_tax_ids: resolvedTaxes.extra_tax_ids,
+				tax_units_per_unit: Number(dto.tax_units_per_unit ?? dto.taxUnitsPerUnit ?? 1),
 				// El stock no se escribe directo: lo fija el movimiento de apertura (saldo + kardex) más abajo.
 				stock_current: 0,
 				stock_min: Number(dto.stock_min ?? dto.stockMin ?? 0),
@@ -193,7 +259,14 @@ export class InventoryService {
 				created_by: userId,
 			});
 			const saved = await manager.save(InventoryItemOrmEntity, entity);
-			await this.ensureItemInUnified(manager, saved, companyId);
+			await this.syncExtraTaxLinks(
+				manager,
+				InventoryItemTaxOrmEntity,
+				'item_id',
+				saved.id,
+				resolvedTaxes.extra_tax_ids,
+			);
+			await this.ensureItemInUnified(manager, saved, companyId, resolvedTaxes.extra_tax_ids);
 
 			if (initialStock > 0) {
 				const warehouseId = await this.resolveStockWarehouseId(manager, companyId, requestedWarehouseId);
@@ -213,7 +286,10 @@ export class InventoryService {
 				);
 			}
 
-			const fresh = await manager.findOne(InventoryItemOrmEntity, { where: { id: saved.id }, relations: ['company', 'vat_tax'] });
+			const fresh = await manager.findOne(InventoryItemOrmEntity, {
+				where: { id: saved.id },
+				relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+			});
 			return this.mapItem(fresh || saved, companyId);
 		});
 	}
@@ -222,7 +298,7 @@ export class InventoryService {
 		return this.dataSource.transaction(async (manager) => {
 			const existing = await manager.findOne(InventoryItemOrmEntity, {
 				where: { id, company: { id: companyId }, deleted: false },
-				relations: ['company'],
+				relations: ['company', 'extra_tax_links'],
 			});
 			if (!existing) throw new NotFoundException('Artículo no encontrado');
 
@@ -245,14 +321,20 @@ export class InventoryService {
 			if (salePrice !== undefined) existing.sale_price = Number(salePrice);
 			const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
 			const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
+			const existingExtraIds = Array.isArray(existing.extra_tax_links)
+				? existing.extra_tax_links.map((l) => l.tax_id)
+				: [];
+			let finalExtraIds = existingExtraIds;
 			if (nextVatInput !== undefined || nextExtraInput !== undefined) {
 				const resolvedTaxes = await this.resolveInventoryTaxes(
 					nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
-					nextExtraInput !== undefined ? nextExtraInput : existing.extra_tax_ids,
+					nextExtraInput !== undefined ? nextExtraInput : existingExtraIds,
 				);
 				existing.vat_tax_id = resolvedTaxes.vat_tax_id;
-				existing.extra_tax_ids = resolvedTaxes.extra_tax_ids;
+				finalExtraIds = resolvedTaxes.extra_tax_ids;
 			}
+			const taxUnitsInput = dto.tax_units_per_unit ?? dto.taxUnitsPerUnit;
+			if (taxUnitsInput !== undefined) existing.tax_units_per_unit = Number(taxUnitsInput);
 			// stock_current no se asigna aquí: un cambio de stock se registra como movimiento de ajuste más abajo.
 			const stockCurrent = dto.stock_current ?? dto.stockCurrent;
 			const stockMin = dto.stock_min ?? dto.stockMin;
@@ -265,7 +347,16 @@ export class InventoryService {
 			if (statusVal !== undefined) existing.enabled = statusVal;
 
 			const saved = await manager.save(InventoryItemOrmEntity, existing);
-			await this.ensureItemInUnified(manager, saved, companyId);
+			if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+				await this.syncExtraTaxLinks(
+					manager,
+					InventoryItemTaxOrmEntity,
+					'item_id',
+					saved.id,
+					finalExtraIds,
+				);
+			}
+			await this.ensureItemInUnified(manager, saved, companyId, finalExtraIds);
 
 			if (stockCurrent !== undefined) {
 				const targetNumber = Number(stockCurrent);
@@ -306,7 +397,10 @@ export class InventoryService {
 				]);
 			}
 
-			const fresh = await manager.findOne(InventoryItemOrmEntity, { where: { id: saved.id }, relations: ['company', 'vat_tax'] });
+			const fresh = await manager.findOne(InventoryItemOrmEntity, {
+				where: { id: saved.id },
+				relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+			});
 			return this.mapItem(fresh || saved, companyId);
 		});
 	}
@@ -344,14 +438,19 @@ export class InventoryService {
 	 * la fila existente solo se actualiza si es de la MISMA empresa, de tipo PRODUCT y con el MISMO código;
 	 * nunca se cambia company_id ni se sobrescribe una fila ajena. Si el id está ocupado se rechaza la operación.
 	 */
-	private async ensureItemInUnified(manager: EntityManager, legacyItem: any, companyId: number): Promise<void> {
+	private async ensureItemInUnified(
+		manager: EntityManager,
+		legacyItem: InventoryItemOrmEntity,
+		companyId: number,
+		extraTaxIds: number[] = [],
+	): Promise<void> {
 		// Sin try/catch: dentro de una transacción un error de consulta la deja abortada y debe propagarse.
 		const rows = await manager.query(`
 			INSERT INTO tab_items (
 				id, company_id, product_category_id, category_name, code, sku, name, description,
-				item_type, unit_measure, sale_price, purchase_price, vat_tax_id, extra_tax_ids, ind_active, deleted, created_at, updated_at
+				item_type, unit_measure, sale_price, purchase_price, vat_tax_id, tax_units_per_unit, ind_active, deleted, created_at, updated_at
 			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, 'PRODUCT', $9, $10, $11, $12, $13::jsonb, $14, $15, NOW(), NOW()
+				$1, $2, $3, $4, $5, $6, $7, $8, 'PRODUCT', $9, $10, $11, $12, $13, $14, $15, NOW(), NOW()
 			) ON CONFLICT (id) DO UPDATE SET
 				product_category_id = EXCLUDED.product_category_id,
 				category_name = EXCLUDED.category_name,
@@ -362,7 +461,7 @@ export class InventoryService {
 				sale_price = EXCLUDED.sale_price,
 				purchase_price = EXCLUDED.purchase_price,
 				vat_tax_id = EXCLUDED.vat_tax_id,
-				extra_tax_ids = EXCLUDED.extra_tax_ids,
+				tax_units_per_unit = EXCLUDED.tax_units_per_unit,
 				ind_active = EXCLUDED.ind_active,
 				deleted = EXCLUDED.deleted,
 				updated_at = NOW()
@@ -383,7 +482,7 @@ export class InventoryService {
 			Number(legacyItem.sale_price || 0),
 			Number(legacyItem.cost_price || 0),
 			legacyItem.vat_tax_id ?? null,
-			JSON.stringify(Array.isArray(legacyItem.extra_tax_ids) ? legacyItem.extra_tax_ids : []),
+			Number(legacyItem.tax_units_per_unit || 1),
 			legacyItem.enabled !== false,
 			legacyItem.deleted || false,
 		]);
@@ -393,10 +492,14 @@ export class InventoryService {
 				`El artículo "${legacyItem.name}" (${legacyItem.code}) no se puede vincular al catálogo unificado: el id ${legacyItem.id} ya pertenece a otro concepto. No se modificó ese concepto.`,
 			);
 		}
+
+		await this.syncExtraTaxLinks(manager, ItemTaxOrmEntity, 'item_id', legacyItem.id, extraTaxIds);
 	}
 
 	private mapItem(r: InventoryItemOrmEntity, fallbackCompanyId?: number) {
 		const status = r.enabled !== false;
+		const { extraTaxes, extraTaxIds } = this.extractExtraTaxes(r.extra_tax_links);
+		const vatTax = this.serializeTaxSummary(r.vat_tax);
 		return {
 			id: r.id,
 			companyId: r.company?.id || fallbackCompanyId || 1,
@@ -414,8 +517,12 @@ export class InventoryService {
 			sale_price: Number(r.sale_price || 0),
 			vat_tax_id: r.vat_tax_id ?? null,
 			vatTaxId: r.vat_tax_id ?? null,
-			extra_tax_ids: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
-			extraTaxIds: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			vat_tax: vatTax,
+			extra_tax_ids: extraTaxIds,
+			extraTaxIds: extraTaxIds,
+			extra_taxes: extraTaxes,
+			tax_units_per_unit: Number(r.tax_units_per_unit || 1),
+			taxUnitsPerUnit: Number(r.tax_units_per_unit || 1),
 			taxRate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			tax_rate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			stockCurrent: Number(r.stock_current || 0),
@@ -439,7 +546,7 @@ export class InventoryService {
 	async listServices(companyId: number) {
 		const rows = await this.serviceRepo.find({
 			where: { company: { id: companyId }, deleted: false },
-			relations: ['company', 'vat_tax'],
+			relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
 			order: { id: 'DESC' },
 		});
 		return rows.map((r) => this.mapService(r));
@@ -451,58 +558,91 @@ export class InventoryService {
 			dto.vat_tax_id ?? dto.vatTaxId,
 			dto.extra_tax_ids ?? dto.extraTaxIds,
 		);
-		const entity = this.serviceRepo.create({
-			code: nextCode,
-			name: dto.name,
-			category: dto.category || 'Servicios Profesionales',
-			billing_unit: dto.billing_unit || dto.unit || 'SERV',
-			base_cost: Number(dto.base_cost ?? dto.costPrice ?? 0),
-			sale_price: Number(dto.sale_price ?? dto.salePrice ?? 0),
-			vat_tax_id: resolvedTaxes.vat_tax_id,
-			extra_tax_ids: resolvedTaxes.extra_tax_ids,
-			estimated_duration: dto.estimated_duration || dto.estimatedDuration || 'Según alcance',
-			description: dto.description || '',
-			enabled: dto.enabled ?? dto.status ?? true,
-			deleted: false,
-			company: { id: companyId } as any,
-			created_by: userId,
+		return this.dataSource.transaction(async (manager) => {
+			const entity = manager.create(InventoryServiceOrmEntity, {
+				code: nextCode,
+				name: dto.name,
+				category: dto.category || 'Servicios Profesionales',
+				billing_unit: dto.billing_unit || dto.unit || 'SERV',
+				base_cost: Number(dto.base_cost ?? dto.costPrice ?? 0),
+				sale_price: Number(dto.sale_price ?? dto.salePrice ?? 0),
+				vat_tax_id: resolvedTaxes.vat_tax_id,
+				tax_units_per_unit: Number(dto.tax_units_per_unit ?? dto.taxUnitsPerUnit ?? 1),
+				estimated_duration: dto.estimated_duration || dto.estimatedDuration || 'Según alcance',
+				description: dto.description || '',
+				enabled: dto.enabled ?? dto.status ?? true,
+				deleted: false,
+				company: { id: companyId } as any,
+				created_by: userId,
+			});
+			const saved = await manager.save(InventoryServiceOrmEntity, entity);
+			await this.syncExtraTaxLinks(
+				manager,
+				InventoryServiceTaxOrmEntity,
+				'service_id',
+				saved.id,
+				resolvedTaxes.extra_tax_ids,
+			);
+			const fresh = await manager.findOne(InventoryServiceOrmEntity, {
+				where: { id: saved.id },
+				relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+			});
+			return this.mapService(fresh || saved, companyId);
 		});
-		const saved = await this.serviceRepo.save(entity);
-		const fresh = await this.serviceRepo.findOne({ where: { id: saved.id }, relations: ['company', 'vat_tax'] });
-		return this.mapService(fresh || saved, companyId);
 	}
 
 	async updateService(id: number, companyId: number, dto: UpdateInventoryServiceDto) {
-		const existing = await this.serviceRepo.findOne({
-			where: { id, company: { id: companyId }, deleted: false },
-			relations: ['company'],
+		return this.dataSource.transaction(async (manager) => {
+			const existing = await manager.findOne(InventoryServiceOrmEntity, {
+				where: { id, company: { id: companyId }, deleted: false },
+				relations: ['company', 'extra_tax_links'],
+			});
+			if (!existing) throw new NotFoundException('Servicio no encontrado');
+
+			existing.name = dto.name ?? existing.name;
+			existing.category = dto.category ?? existing.category;
+			existing.billing_unit = dto.billing_unit ?? dto.unit ?? existing.billing_unit;
+			const baseCost = dto.base_cost ?? dto.costPrice;
+			if (baseCost !== undefined) existing.base_cost = Number(baseCost);
+			const salePrice = dto.sale_price ?? dto.salePrice;
+			if (salePrice !== undefined) existing.sale_price = Number(salePrice);
+			const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
+			const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
+			const existingExtraIds = Array.isArray(existing.extra_tax_links)
+				? existing.extra_tax_links.map((l) => l.tax_id)
+				: [];
+			let finalExtraIds = existingExtraIds;
+			if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+				const resolvedTaxes = await this.resolveInventoryTaxes(
+					nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
+					nextExtraInput !== undefined ? nextExtraInput : existingExtraIds,
+				);
+				existing.vat_tax_id = resolvedTaxes.vat_tax_id;
+				finalExtraIds = resolvedTaxes.extra_tax_ids;
+			}
+			const taxUnitsInput = dto.tax_units_per_unit ?? dto.taxUnitsPerUnit;
+			if (taxUnitsInput !== undefined) existing.tax_units_per_unit = Number(taxUnitsInput);
+			existing.estimated_duration = dto.estimated_duration ?? dto.estimatedDuration ?? existing.estimated_duration;
+			existing.description = dto.description ?? existing.description;
+			const statusVal = dto.enabled ?? dto.status;
+			if (statusVal !== undefined) existing.enabled = statusVal;
+
+			const saved = await manager.save(InventoryServiceOrmEntity, existing);
+			if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+				await this.syncExtraTaxLinks(
+					manager,
+					InventoryServiceTaxOrmEntity,
+					'service_id',
+					saved.id,
+					finalExtraIds,
+				);
+			}
+			const fresh = await manager.findOne(InventoryServiceOrmEntity, {
+				where: { id: saved.id },
+				relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+			});
+			return this.mapService(fresh || saved, companyId);
 		});
-		if (!existing) throw new NotFoundException('Servicio no encontrado');
-
-		existing.name = dto.name ?? existing.name;
-		existing.category = dto.category ?? existing.category;
-		existing.billing_unit = dto.billing_unit ?? dto.unit ?? existing.billing_unit;
-		const baseCost = dto.base_cost ?? dto.costPrice;
-		if (baseCost !== undefined) existing.base_cost = Number(baseCost);
-		const salePrice = dto.sale_price ?? dto.salePrice;
-		if (salePrice !== undefined) existing.sale_price = Number(salePrice);
-		const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
-		const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
-		if (nextVatInput !== undefined || nextExtraInput !== undefined) {
-			const resolvedTaxes = await this.resolveInventoryTaxes(
-				nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
-				nextExtraInput !== undefined ? nextExtraInput : existing.extra_tax_ids,
-			);
-			existing.vat_tax_id = resolvedTaxes.vat_tax_id;
-			existing.extra_tax_ids = resolvedTaxes.extra_tax_ids;
-		}
-		existing.estimated_duration = dto.estimated_duration ?? dto.estimatedDuration ?? existing.estimated_duration;
-		existing.description = dto.description ?? existing.description;
-		const statusVal = dto.enabled ?? dto.status;
-		if (statusVal !== undefined) existing.enabled = statusVal;
-
-		const saved = await this.serviceRepo.save(existing);
-		return this.mapService(saved, companyId);
 	}
 
 	async deleteService(id: number, companyId: number) {
@@ -512,6 +652,8 @@ export class InventoryService {
 
 	private mapService(r: InventoryServiceOrmEntity, fallbackCompanyId?: number) {
 		const status = r.enabled !== false;
+		const { extraTaxes, extraTaxIds } = this.extractExtraTaxes(r.extra_tax_links);
+		const vatTax = this.serializeTaxSummary(r.vat_tax);
 		return {
 			id: r.id,
 			companyId: r.company?.id || fallbackCompanyId || 1,
@@ -526,8 +668,12 @@ export class InventoryService {
 			sale_price: Number(r.sale_price || 0),
 			vat_tax_id: r.vat_tax_id ?? null,
 			vatTaxId: r.vat_tax_id ?? null,
-			extra_tax_ids: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
-			extraTaxIds: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			vat_tax: vatTax,
+			extra_tax_ids: extraTaxIds,
+			extraTaxIds: extraTaxIds,
+			extra_taxes: extraTaxes,
+			tax_units_per_unit: Number(r.tax_units_per_unit || 1),
+			taxUnitsPerUnit: Number(r.tax_units_per_unit || 1),
 			taxRate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			tax_rate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			estimatedDuration: r.estimated_duration || '',
@@ -545,7 +691,7 @@ export class InventoryService {
 	async listSubcontracts(companyId: number) {
 		const rows = await this.subcontractRepo.find({
 			where: { company: { id: companyId }, deleted: false },
-			relations: ['company', 'vat_tax'],
+			relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
 			order: { id: 'DESC' },
 		});
 		return rows.map((r) => this.mapSubcontract(r));
@@ -557,63 +703,96 @@ export class InventoryService {
 			dto.vat_tax_id ?? dto.vatTaxId,
 			dto.extra_tax_ids ?? dto.extraTaxIds,
 		);
-		const entity = this.subcontractRepo.create({
-			code: nextCode,
-			name: dto.name,
-			specialty_area: dto.specialty_area || dto.specialty || 'Mano de Obra',
-			contractor_name: dto.contractor_name || dto.contractorName || '',
-			contractor_ruc: dto.contractor_ruc || dto.contractorTaxId || '',
-			unit_measure: dto.unit_measure || dto.unit || 'HORA_HOMBRE',
-			unit_cost: Number(dto.unit_cost ?? dto.unitCost ?? 0),
-			suggested_price: Number(dto.suggested_price ?? dto.suggestedPrice ?? 0),
-			vat_tax_id: resolvedTaxes.vat_tax_id,
-			extra_tax_ids: resolvedTaxes.extra_tax_ids,
-			includes_materials: Boolean(dto.includes_materials ?? dto.includesMaterials),
-			description: dto.description || '',
-			enabled: dto.enabled ?? dto.status ?? true,
-			deleted: false,
-			company: { id: companyId } as any,
-			created_by: userId,
+		return this.dataSource.transaction(async (manager) => {
+			const entity = manager.create(InventorySubcontractOrmEntity, {
+				code: nextCode,
+				name: dto.name,
+				specialty_area: dto.specialty_area || dto.specialty || 'Mano de Obra',
+				contractor_name: dto.contractor_name || dto.contractorName || '',
+				contractor_ruc: dto.contractor_ruc || dto.contractorTaxId || '',
+				unit_measure: dto.unit_measure || dto.unit || 'HORA_HOMBRE',
+				unit_cost: Number(dto.unit_cost ?? dto.unitCost ?? 0),
+				suggested_price: Number(dto.suggested_price ?? dto.suggestedPrice ?? 0),
+				vat_tax_id: resolvedTaxes.vat_tax_id,
+				tax_units_per_unit: Number(dto.tax_units_per_unit ?? dto.taxUnitsPerUnit ?? 1),
+				includes_materials: Boolean(dto.includes_materials ?? dto.includesMaterials),
+				description: dto.description || '',
+				enabled: dto.enabled ?? dto.status ?? true,
+				deleted: false,
+				company: { id: companyId } as any,
+				created_by: userId,
+			});
+			const saved = await manager.save(InventorySubcontractOrmEntity, entity);
+			await this.syncExtraTaxLinks(
+				manager,
+				InventorySubcontractTaxOrmEntity,
+				'subcontract_id',
+				saved.id,
+				resolvedTaxes.extra_tax_ids,
+			);
+			const fresh = await manager.findOne(InventorySubcontractOrmEntity, {
+				where: { id: saved.id },
+				relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+			});
+			return this.mapSubcontract(fresh || saved, companyId);
 		});
-		const saved = await this.subcontractRepo.save(entity);
-		const fresh = await this.subcontractRepo.findOne({ where: { id: saved.id }, relations: ['company', 'vat_tax'] });
-		return this.mapSubcontract(fresh || saved, companyId);
 	}
 
 	async updateSubcontract(id: number, companyId: number, dto: UpdateInventorySubcontractDto) {
-		const existing = await this.subcontractRepo.findOne({
-			where: { id, company: { id: companyId }, deleted: false },
-			relations: ['company'],
+		return this.dataSource.transaction(async (manager) => {
+			const existing = await manager.findOne(InventorySubcontractOrmEntity, {
+				where: { id, company: { id: companyId }, deleted: false },
+				relations: ['company', 'extra_tax_links'],
+			});
+			if (!existing) throw new NotFoundException('Registro de subcontratación / mano de obra no encontrado');
+
+			existing.name = dto.name ?? existing.name;
+			existing.specialty_area = dto.specialty_area ?? dto.specialty ?? existing.specialty_area;
+			existing.contractor_name = dto.contractor_name ?? dto.contractorName ?? existing.contractor_name;
+			existing.contractor_ruc = dto.contractor_ruc ?? dto.contractorTaxId ?? existing.contractor_ruc;
+			existing.unit_measure = dto.unit_measure ?? dto.unit ?? existing.unit_measure;
+			const unitCost = dto.unit_cost ?? dto.unitCost;
+			if (unitCost !== undefined) existing.unit_cost = Number(unitCost);
+			const suggestedPrice = dto.suggested_price ?? dto.suggestedPrice;
+			if (suggestedPrice !== undefined) existing.suggested_price = Number(suggestedPrice);
+			const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
+			const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
+			const existingExtraIds = Array.isArray(existing.extra_tax_links)
+				? existing.extra_tax_links.map((l) => l.tax_id)
+				: [];
+			let finalExtraIds = existingExtraIds;
+			if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+				const resolvedTaxes = await this.resolveInventoryTaxes(
+					nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
+					nextExtraInput !== undefined ? nextExtraInput : existingExtraIds,
+				);
+				existing.vat_tax_id = resolvedTaxes.vat_tax_id;
+				finalExtraIds = resolvedTaxes.extra_tax_ids;
+			}
+			const taxUnitsInput = dto.tax_units_per_unit ?? dto.taxUnitsPerUnit;
+			if (taxUnitsInput !== undefined) existing.tax_units_per_unit = Number(taxUnitsInput);
+			const incMat = dto.includes_materials ?? dto.includesMaterials;
+			if (incMat !== undefined) existing.includes_materials = Boolean(incMat);
+			existing.description = dto.description ?? existing.description;
+			const statusVal = dto.enabled ?? dto.status;
+			if (statusVal !== undefined) existing.enabled = statusVal;
+
+			const saved = await manager.save(InventorySubcontractOrmEntity, existing);
+			if (nextVatInput !== undefined || nextExtraInput !== undefined) {
+				await this.syncExtraTaxLinks(
+					manager,
+					InventorySubcontractTaxOrmEntity,
+					'subcontract_id',
+					saved.id,
+					finalExtraIds,
+				);
+			}
+			const fresh = await manager.findOne(InventorySubcontractOrmEntity, {
+				where: { id: saved.id },
+				relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+			});
+			return this.mapSubcontract(fresh || saved, companyId);
 		});
-		if (!existing) throw new NotFoundException('Registro de subcontratación / mano de obra no encontrado');
-
-		existing.name = dto.name ?? existing.name;
-		existing.specialty_area = dto.specialty_area ?? dto.specialty ?? existing.specialty_area;
-		existing.contractor_name = dto.contractor_name ?? dto.contractorName ?? existing.contractor_name;
-		existing.contractor_ruc = dto.contractor_ruc ?? dto.contractorTaxId ?? existing.contractor_ruc;
-		existing.unit_measure = dto.unit_measure ?? dto.unit ?? existing.unit_measure;
-		const unitCost = dto.unit_cost ?? dto.unitCost;
-		if (unitCost !== undefined) existing.unit_cost = Number(unitCost);
-		const suggestedPrice = dto.suggested_price ?? dto.suggestedPrice;
-		if (suggestedPrice !== undefined) existing.suggested_price = Number(suggestedPrice);
-		const nextVatInput = dto.vat_tax_id !== undefined ? dto.vat_tax_id : dto.vatTaxId;
-		const nextExtraInput = dto.extra_tax_ids !== undefined ? dto.extra_tax_ids : dto.extraTaxIds;
-		if (nextVatInput !== undefined || nextExtraInput !== undefined) {
-			const resolvedTaxes = await this.resolveInventoryTaxes(
-				nextVatInput !== undefined ? nextVatInput : existing.vat_tax_id,
-				nextExtraInput !== undefined ? nextExtraInput : existing.extra_tax_ids,
-			);
-			existing.vat_tax_id = resolvedTaxes.vat_tax_id;
-			existing.extra_tax_ids = resolvedTaxes.extra_tax_ids;
-		}
-		const incMat = dto.includes_materials ?? dto.includesMaterials;
-		if (incMat !== undefined) existing.includes_materials = Boolean(incMat);
-		existing.description = dto.description ?? existing.description;
-		const statusVal = dto.enabled ?? dto.status;
-		if (statusVal !== undefined) existing.enabled = statusVal;
-
-		const saved = await this.subcontractRepo.save(existing);
-		return this.mapSubcontract(saved, companyId);
 	}
 
 	async deleteSubcontract(id: number, companyId: number) {
@@ -623,6 +802,8 @@ export class InventoryService {
 
 	private mapSubcontract(r: InventorySubcontractOrmEntity, fallbackCompanyId?: number) {
 		const status = r.enabled !== false;
+		const { extraTaxes, extraTaxIds } = this.extractExtraTaxes(r.extra_tax_links);
+		const vatTax = this.serializeTaxSummary(r.vat_tax);
 		return {
 			id: r.id,
 			companyId: r.company?.id || fallbackCompanyId || 1,
@@ -642,8 +823,12 @@ export class InventoryService {
 			suggested_price: Number(r.suggested_price || 0),
 			vat_tax_id: r.vat_tax_id ?? null,
 			vatTaxId: r.vat_tax_id ?? null,
-			extra_tax_ids: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
-			extraTaxIds: Array.isArray(r.extra_tax_ids) ? r.extra_tax_ids : [],
+			vat_tax: vatTax,
+			extra_tax_ids: extraTaxIds,
+			extraTaxIds: extraTaxIds,
+			extra_taxes: extraTaxes,
+			tax_units_per_unit: Number(r.tax_units_per_unit || 1),
+			taxUnitsPerUnit: Number(r.tax_units_per_unit || 1),
 			taxRate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			tax_rate: r.vat_tax ? Number(r.vat_tax.percentage) : null,
 			includesMaterials: Boolean(r.includes_materials),
@@ -1581,6 +1766,8 @@ export class InventoryService {
 			.createQueryBuilder('i')
 			.leftJoinAndSelect('i.category', 'c')
 			.leftJoinAndSelect('i.vat_tax', 'vat_tax')
+			.leftJoinAndSelect('i.extra_tax_links', 'extra_tax_links')
+			.leftJoinAndSelect('extra_tax_links.tax', 'extra_tax')
 			.where('i.company_id = :companyId AND i.deleted = false', { companyId })
 			.orderBy('i.id', 'DESC');
 
@@ -1624,6 +1811,7 @@ export class InventoryService {
 
 		return items.map((i) => {
 			const bal = balancesMap[i.id] || { totalStock: 0, totalReserved: 0 };
+			const { extraTaxes, extraTaxIds } = this.extractExtraTaxes(i.extra_tax_links);
 			return {
 				id: i.id,
 				companyId,
@@ -1646,8 +1834,12 @@ export class InventoryService {
 				purchase_price: Number(i.purchase_price),
 				vat_tax_id: i.vat_tax_id ?? null,
 				vatTaxId: i.vat_tax_id ?? null,
-				extra_tax_ids: Array.isArray(i.extra_tax_ids) ? i.extra_tax_ids : [],
-				extraTaxIds: Array.isArray(i.extra_tax_ids) ? i.extra_tax_ids : [],
+				vat_tax: this.serializeTaxSummary(i.vat_tax),
+				extra_tax_ids: extraTaxIds,
+				extraTaxIds: extraTaxIds,
+				extra_taxes: extraTaxes,
+				tax_units_per_unit: Number(i.tax_units_per_unit || 1),
+				taxUnitsPerUnit: Number(i.tax_units_per_unit || 1),
 				taxRate: i.vat_tax ? Number(i.vat_tax.percentage) : null,
 				tax_rate: i.vat_tax ? Number(i.vat_tax.percentage) : null,
 				stockCurrent: bal.totalStock,
@@ -1665,7 +1857,7 @@ export class InventoryService {
 	async getUnifiedItemById(id: number, companyId: number) {
 		const item = await this.unifiedItemRepo.findOne({
 			where: { id, company: { id: companyId }, deleted: false },
-			relations: ['category', 'vat_tax'],
+			relations: ['category', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
 		});
 		if (!item) throw new NotFoundException('Concepto no encontrado.');
 
@@ -1673,6 +1865,7 @@ export class InventoryService {
 		if (item.item_type === 'PRODUCT') {
 			stockInfo = await this.getStock(companyId, id);
 		}
+		const { extraTaxes, extraTaxIds } = this.extractExtraTaxes(item.extra_tax_links);
 
 		return {
 			id: item.id,
@@ -1691,8 +1884,12 @@ export class InventoryService {
 			purchasePrice: Number(item.purchase_price),
 			vat_tax_id: item.vat_tax_id ?? null,
 			vatTaxId: item.vat_tax_id ?? null,
-			extra_tax_ids: Array.isArray(item.extra_tax_ids) ? item.extra_tax_ids : [],
-			extraTaxIds: Array.isArray(item.extra_tax_ids) ? item.extra_tax_ids : [],
+			vat_tax: this.serializeTaxSummary(item.vat_tax),
+			extra_tax_ids: extraTaxIds,
+			extraTaxIds: extraTaxIds,
+			extra_taxes: extraTaxes,
+			tax_units_per_unit: Number(item.tax_units_per_unit || 1),
+			taxUnitsPerUnit: Number(item.tax_units_per_unit || 1),
 			taxRate: item.vat_tax ? Number(item.vat_tax.percentage) : null,
 			indActive: item.ind_active,
 			status: item.ind_active,
@@ -1727,6 +1924,11 @@ export class InventoryService {
 				}
 			}
 
+			const resolvedTaxes = await this.resolveInventoryTaxes(
+				dto.vat_tax_id,
+				dto.extra_tax_ids,
+			);
+
 			const entity = manager.create(ItemOrmEntity, {
 				company: { id: companyId } as any,
 				code,
@@ -1740,13 +1942,20 @@ export class InventoryService {
 				unit_measure: dto.unit_measure || (itemType === 'SERVICE' ? 'SERV' : itemType === 'LABOR' ? 'HORA' : 'UND'),
 				sale_price: Number(dto.sale_price || 0),
 				purchase_price: Number(dto.purchase_price || 0),
-				vat_tax_id: dto.vat_tax_id ?? null,
-				extra_tax_ids: Array.isArray(dto.extra_tax_ids) ? dto.extra_tax_ids : [],
+				vat_tax_id: resolvedTaxes.vat_tax_id,
+				tax_units_per_unit: Number(dto.tax_units_per_unit ?? 1),
 				ind_active: dto.ind_active !== false,
 				deleted: false,
 			});
 
 			const saved = await manager.save(ItemOrmEntity, entity);
+			await this.syncExtraTaxLinks(
+				manager,
+				ItemTaxOrmEntity,
+				'item_id',
+				saved.id,
+				resolvedTaxes.extra_tax_ids,
+			);
 
 			// 3. Si es un PRODUCT y se indicó stock inicial y bodega, registrar la apertura
 			const initialStock = Number(dto.initial_stock || 0);
@@ -1808,8 +2017,25 @@ export class InventoryService {
 			if (dto.unit_measure) existing.unit_measure = dto.unit_measure;
 			if (dto.sale_price !== undefined) existing.sale_price = Number(dto.sale_price);
 			if (dto.purchase_price !== undefined) existing.purchase_price = Number(dto.purchase_price);
-			if (dto.vat_tax_id !== undefined) existing.vat_tax_id = dto.vat_tax_id;
-			if (dto.extra_tax_ids !== undefined) existing.extra_tax_ids = dto.extra_tax_ids;
+			if (dto.vat_tax_id !== undefined || dto.extra_tax_ids !== undefined) {
+				const existingLinks = await manager.find(ItemTaxOrmEntity, {
+					where: { item_id: existing.id, item: { company: { id: companyId } } },
+				});
+				const resolvedTaxes = await this.resolveInventoryTaxes(
+					dto.vat_tax_id !== undefined ? dto.vat_tax_id : existing.vat_tax_id,
+					dto.extra_tax_ids !== undefined
+						? dto.extra_tax_ids
+						: existingLinks.map((l) => l.tax_id),
+				);
+				existing.vat_tax_id = resolvedTaxes.vat_tax_id;
+				await this.syncExtraTaxLinks(
+					manager,
+					ItemTaxOrmEntity,
+					'item_id',
+					existing.id,
+					resolvedTaxes.extra_tax_ids,
+				);
+			}
 			if (dto.ind_active !== undefined) existing.ind_active = dto.ind_active;
 
 			return await manager.save(ItemOrmEntity, existing);

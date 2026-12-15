@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger, Optional } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { randomInt } from 'crypto';
@@ -15,7 +15,17 @@ import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence
 import { decryptSecret } from 'src/common/crypto/secret-crypto';
 import { buildCreditNoteXml, isSupportedIvaRate, todayInEcuador } from './sri-xml.builder';
 import { loadP12, signXadesBes } from './sri-signer';
-import { sleep, sriAuthorization, sriReception, SriEnvironment, SriMessage } from './sri-client';
+import {
+	isAlreadyRegisteredAccessKeyError,
+	sleep,
+	sriAuthorization,
+	SriCommunicationError,
+	sriReception,
+	SriEnvironment,
+	SriMessage,
+} from './sri-client';
+import { SriDocumentLogService } from './sri-document-log.service';
+import { VoucherMailService } from 'src/modules/mail/voucher-mail.service';
 
 // Nombre del tipo de documento en tab_emission_point_sequence (el mismo que usa EmissionPointService).
 const CREDIT_NOTE_SEQUENCE_TYPE = 'NOTAS DE CRÉDITO';
@@ -42,6 +52,10 @@ export class CreditNoteService {
 		private readonly inventoryService: InventoryService,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
+		@Optional()
+		private readonly sriLogService?: SriDocumentLogService,
+		@Optional()
+		private readonly voucherMailService?: VoucherMailService,
 	) {}
 
 	/**
@@ -130,7 +144,7 @@ export class CreditNoteService {
 		return String(nextNum).padStart(9, '0');
 	}
 
-	async create(dto: CreateCreditNoteDto, companyId: number, userId?: number) {
+	async create(dto: CreateCreditNoteDto, companyId: number, userId?: number, idempotencyKey?: string) {
 		if (!dto.details || dto.details.length === 0) {
 			throw new BadRequestException('La nota de crédito debe contener al menos un ítem o concepto en el detalle.');
 		}
@@ -138,13 +152,36 @@ export class CreditNoteService {
 			throw new BadRequestException('El motivo de emisión de la nota de crédito es obligatorio según el SRI.');
 		}
 
+		const resolvedKey = (idempotencyKey || (dto as any).idempotency_key || '').trim() || undefined;
+		if (resolvedKey) {
+			const existing = await this.creditNoteRepo.findOne({
+				where: { company: { id: companyId }, idempotency_key: resolvedKey, deleted: false },
+				relations: ['details'],
+			});
+			if (existing) {
+				return existing;
+			}
+		}
+
 		let saved: CreditNoteOrmEntity;
 		try {
-			saved = await this.dataSource.transaction((manager) => this.createInTransaction(manager, dto, companyId, userId));
+			saved = await this.dataSource.transaction((manager) =>
+				this.createInTransaction(manager, dto, companyId, userId, resolvedKey),
+			);
 		} catch (err: any) {
 			this.logger.error(`Error creando nota de crédito (companyId=${companyId}): ${err?.message}`, err?.stack);
 			throw err;
 		}
+
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'CREDIT_NOTE',
+			documentId: saved.id,
+			previousStatus: null,
+			newStatus: saved.sri_status || 'NOT_SENT',
+			sriMessage: 'Nota de crédito creada en el sistema.',
+			source: 'USER',
+		});
 
 		// Si la empresa tiene habilitado el envío automático al SRI, firmar y enviar de inmediato
 		try {
@@ -160,7 +197,10 @@ export class CreditNoteService {
 					const errorMsg = err?.message || 'Error inesperado al enviar la nota de crédito al SRI.';
 					const fallbackMessages = [{ identificador: 'ERR-ENVIO', mensaje: errorMsg, tipo: 'ERROR' }];
 					// Si la recepción ya respondió RECIBIDA (o el SRI ya resolvió), ese estado no se pisa con RETURNED.
-					const current = await this.creditNoteRepo.findOne({ where: { id: saved.id }, select: ['id', 'sri_status', 'sri_messages'] });
+					const current = await this.creditNoteRepo.findOne({
+						where: { id: saved.id, company: { id: companyId } },
+						select: ['id', 'sri_status', 'sri_messages'],
+					});
 					const currentStatus = current?.sri_status || 'NOT_SENT';
 					if (currentStatus === 'IN_PROCESS' || currentStatus === 'AUTHORIZED' || currentStatus === 'NOT_AUTHORIZED') {
 						return {
@@ -201,7 +241,13 @@ export class CreditNoteService {
 		return saved;
 	}
 
-	private async createInTransaction(manager: EntityManager, dto: CreateCreditNoteDto, companyId: number, userId?: number) {
+	private async createInTransaction(
+		manager: EntityManager,
+		dto: CreateCreditNoteDto,
+		companyId: number,
+		userId?: number,
+		idempotencyKey?: string,
+	) {
 		const cnRepo = manager.getRepository(CreditNoteOrmEntity);
 		const detailRepo = manager.getRepository(CreditNoteDetailOrmEntity);
 
@@ -469,6 +515,7 @@ export class CreditNoteService {
 			customer_email: customerEmail,
 			customer_phone: customerPhone,
 			access_key: accessKey,
+			idempotency_key: idempotencyKey || null,
 			status: 'ISSUED',
 			subtotal_zero_tax: Number(subtotalZero.toFixed(2)),
 			subtotal_taxable: Number(subtotalTaxable.toFixed(2)),
@@ -505,12 +552,12 @@ export class CreditNoteService {
 			// Si aún no existía la fila de secuencia para NOTAS DE CRÉDITO en este punto, insertarla (nunca duplicarla)
 			await manager.query(`
 				INSERT INTO tab_emission_point_sequence (company_id, emission_point_id, document_type, document_code, serie, correlative, enabled, created_at, updated_at)
-				SELECT p.company_id, p.id, $5, '04', p.serie, $1, true, NOW(), NOW()
+				SELECT p.company_id, p.id, $5::varchar, '04', p.serie, $1::int, true, NOW(), NOW()
 				FROM tab_emission_point p
 				WHERE p.company_id = $2 AND p.branch_id = $3 AND p.serie = $4
 				  AND NOT EXISTS (
 					SELECT 1 FROM tab_emission_point_sequence s
-					WHERE s.emission_point_id = p.id AND s.document_type = $5
+					WHERE s.emission_point_id = p.id AND s.document_type = $5::varchar
 				  );
 			`, [numericSeq, companyId, branch.id, emissionPoint, CREDIT_NOTE_SEQUENCE_TYPE]);
 		}
@@ -627,28 +674,71 @@ export class CreditNoteService {
 
 		// 2. Recepción SRI
 		const env: SriEnvironment = company.sri_environment === '2' ? '2' : '1';
+		const prevStatus = cn.sri_status || 'NOT_SENT';
 		let receptionRes;
 		try {
 			receptionRes = await sriReception(signedXml, env);
 		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: e.message, tipo: 'ERROR' }];
+				await this.creditNoteRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg, sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'CREDIT_NOTE',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: e.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', e.message, msg);
+			}
 			throw new BadRequestException(e?.message || 'No se pudo enviar la nota de crédito al SRI.');
 		}
 
 		const sentAt = new Date();
 		if (receptionRes.estado !== 'RECIBIDA') {
 			const messages = receptionRes.mensajes || [];
+			if (isAlreadyRegisteredAccessKeyError(messages)) {
+				await this.creditNoteRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'IN_PROCESS', sri_sent_at: sentAt },
+				);
+				return this.checkSriAuthorization(id, companyId, 2);
+			}
 			await this.creditNoteRepo.update(
-				{ id },
+				{ id, company: { id: companyId } },
 				{ sri_status: 'RETURNED', sri_sent_at: sentAt, sri_messages: messages, sri_response_xml: receptionRes.rawXml || null },
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'CREDIT_NOTE',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'RETURNED',
+				sriMessage: messages?.[0]?.mensaje || 'Nota de crédito devuelta por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(id, 'RETURNED', 'El SRI devolvió la nota de crédito por inconsistencias.', messages);
 		}
 
 		// Recibida: se guarda EN PROCESO antes de consultar, para que un fallo posterior no pierda la recepción.
 		await this.creditNoteRepo.update(
-			{ id },
+			{ id, company: { id: companyId } },
 			{ sri_status: 'IN_PROCESS', sri_sent_at: sentAt, sri_messages: receptionRes.mensajes || [], sri_response_xml: receptionRes.rawXml || null },
 		);
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'CREDIT_NOTE',
+			documentId: id,
+			previousStatus: prevStatus,
+			newStatus: 'IN_PROCESS',
+			sriMessage: 'Nota de crédito recibida por el SRI.',
+			source: 'USER',
+		});
 
 		// 3. Autorización SRI con reintentos
 		await sleep(2000);
@@ -697,6 +787,7 @@ export class CreditNoteService {
 		if (!company) throw new NotFoundException('Empresa no encontrada.');
 		const env: SriEnvironment = company.sri_environment === '2' ? '2' : '1';
 
+		const prevStatus = cn.sri_status || 'NOT_SENT';
 		let authResult;
 		try {
 			authResult = await sriAuthorization(cn.access_key, env);
@@ -705,6 +796,23 @@ export class CreditNoteService {
 				authResult = await sriAuthorization(cn.access_key, env);
 			}
 		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: e.message, tipo: 'ERROR' }];
+				await this.creditNoteRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg, sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'CREDIT_NOTE',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: e.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', e.message, msg);
+			}
 			throw new BadRequestException(e?.message || 'No se pudo consultar la autorización en el SRI.');
 		}
 
@@ -712,7 +820,7 @@ export class CreditNoteService {
 			const authorizationNumber = authResult.numeroAutorizacion || cn.access_key;
 			const authorizationDate = authResult.fechaAutorizacion ? new Date(authResult.fechaAutorizacion) : new Date();
 			await this.creditNoteRepo.update(
-				{ id },
+				{ id, company: { id: companyId } },
 				{
 					sri_status: 'AUTHORIZED',
 					status: 'AUTHORIZED',
@@ -720,8 +828,19 @@ export class CreditNoteService {
 					sri_authorization_date: authorizationDate,
 					sri_messages: authResult.mensajes,
 					sri_response_xml: authResult.rawXml || null,
+					sri_last_checked_at: new Date(),
 				},
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'CREDIT_NOTE',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'AUTHORIZED',
+				sriMessage: 'Nota de crédito autorizada por el SRI.',
+				source: 'USER',
+			});
+			this.voucherMailService?.scheduleAutoEmail('CREDIT_NOTE', id, companyId);
 			return this.buildSriResult(
 				id,
 				'AUTHORIZED',
@@ -734,9 +853,18 @@ export class CreditNoteService {
 
 		if (authResult.estado === 'NO AUTORIZADO') {
 			await this.creditNoteRepo.update(
-				{ id },
-				{ sri_status: 'NOT_AUTHORIZED', sri_messages: authResult.mensajes, sri_response_xml: authResult.rawXml || null },
+				{ id, company: { id: companyId } },
+				{ sri_status: 'NOT_AUTHORIZED', sri_messages: authResult.mensajes, sri_response_xml: authResult.rawXml || null, sri_last_checked_at: new Date() },
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'CREDIT_NOTE',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'NOT_AUTHORIZED',
+				sriMessage: authResult.mensajes?.[0]?.mensaje || 'No autorizado por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(id, 'NOT_AUTHORIZED', 'La nota de crédito NO fue autorizada por el SRI.', authResult.mensajes || []);
 		}
 

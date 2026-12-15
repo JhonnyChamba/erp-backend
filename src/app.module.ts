@@ -7,6 +7,10 @@ import { CompanyModule } from './modules/company/company.module';
 import { ModuleModule } from './modules/module/module.module';
 import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ScheduleModule } from '@nestjs/schedule';
+import { AppThrottlerGuard } from './common/guards/app-throttler.guard';
 import { AppController } from './app.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -24,12 +28,20 @@ import { AppointmentsModule } from './modules/appointments/appointments.module';
 import { CampeonatoModule } from './modules/campeonato/campeonato.module';
 import { TechnicalServiceModule } from './modules/technical-service/technical-service.module';
 import { CompanyCleanModule } from './modules/company-clean/company-clean.module';
+import { MailModule } from './modules/mail/mail.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    ThrottlerModule.forRoot([
+      {
+        ttl: Number(process.env.THROTTLE_TTL_MS || 60000),
+        limit: Number(process.env.THROTTLE_LIMIT || 120),
+      },
+    ]),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -88,9 +100,16 @@ import { CompanyCleanModule } from './modules/company-clean/company-clean.module
     CampeonatoModule,
     TechnicalServiceModule,
     CompanyCleanModule,
+    MailModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: AppThrottlerGuard,
+    },
+  ],
 })
 
 export class AppModule { }

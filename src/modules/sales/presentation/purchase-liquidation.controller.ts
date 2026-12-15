@@ -1,25 +1,35 @@
 import { requireCompanyId } from 'src/common/http/company-context';
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { PurchaseLiquidationService } from '../application/purchase-liquidation.service';
 import { CreatePurchaseLiquidationDto } from '../application/dto/create-purchase-liquidation.dto';
+import { ResendEmailDto } from '../application/dto/resend-email.dto';
+import { SriDocumentLogService } from '../application/sri-document-log.service';
+import { VoucherMailService } from 'src/modules/mail/voucher-mail.service';
 
 @Controller('sales/purchase-liquidations')
 @UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
 export class PurchaseLiquidationController {
-	constructor(private readonly liquidationService: PurchaseLiquidationService) {}
+	constructor(
+		private readonly liquidationService: PurchaseLiquidationService,
+		private readonly sriLogService: SriDocumentLogService,
+		private readonly voucherMailService: VoucherMailService,
+	) {}
 
 	private resolveCompanyId(req: any, explicitId?: number): number {
 		return requireCompanyId(req, explicitId);
 	}
 
+	@Throttle({ default: { limit: Number(process.env.THROTTLE_SRI_LIMIT || 20), ttl: Number(process.env.THROTTLE_SRI_TTL_MS || 60000) } })
 	@Post()
 	async create(@Req() req: any, @Body() dto: CreatePurchaseLiquidationDto) {
 		const companyId = this.resolveCompanyId(req);
 		const userId = Number(req.user?.user_id || req.user?.id || 0);
-		return this.liquidationService.create(companyId, userId, dto);
+		const idempotencyKey = (dto as any).idempotency_key || req.headers?.['x-idempotency-key'];
+		return this.liquidationService.create(companyId, userId, dto, idempotencyKey);
 	}
 
 	@Get()
@@ -56,16 +66,31 @@ export class PurchaseLiquidationController {
 		return this.liquidationService.findById(id, companyId);
 	}
 
+	@Throttle({ default: { limit: Number(process.env.THROTTLE_SRI_LIMIT || 20), ttl: Number(process.env.THROTTLE_SRI_TTL_MS || 60000) } })
 	@Post(':id/send-sri')
 	async sendSri(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
 		const companyId = this.resolveCompanyId(req);
 		return this.liquidationService.sendToSri(id, companyId);
 	}
 
+	@Throttle({ default: { limit: Number(process.env.THROTTLE_SRI_LIMIT || 20), ttl: Number(process.env.THROTTLE_SRI_TTL_MS || 60000) } })
 	@Post(':id/check-sri')
 	async checkSri(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
 		const companyId = this.resolveCompanyId(req);
 		return this.liquidationService.checkSriAuthorization(id, companyId);
+	}
+
+	@Get(':id/sri-log')
+	sriLog(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
+		const companyId = this.resolveCompanyId(req);
+		return this.sriLogService.listForDocument(companyId, 'PURCHASE_LIQUIDATION', id);
+	}
+
+	@Throttle({ default: { limit: Number(process.env.THROTTLE_SRI_LIMIT || 20), ttl: Number(process.env.THROTTLE_SRI_TTL_MS || 60000) } })
+	@Post(':id/resend-email')
+	resendEmail(@Req() req: any, @Param('id', ParseIntPipe) id: number, @Body() body: ResendEmailDto) {
+		const companyId = this.resolveCompanyId(req);
+		return this.voucherMailService.resendManual('PURCHASE_LIQUIDATION', id, companyId, body?.email);
 	}
 
 	@Get(':id/xml')

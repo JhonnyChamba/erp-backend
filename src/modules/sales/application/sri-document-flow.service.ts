@@ -4,7 +4,15 @@ import { Repository } from 'typeorm';
 import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
 import { decryptSecret } from 'src/common/crypto/secret-crypto';
 import { loadP12, signXadesBes } from './sri-signer';
-import { sriAuthorization, sriReception, SriAuthorizationResult, SriEnvironment, SriReceptionResult } from './sri-client';
+import {
+	isAlreadyRegisteredAccessKeyError,
+	sriAuthorization,
+	SriAuthorizationResult,
+	SriCommunicationError,
+	SriEnvironment,
+	sriReception,
+	SriReceptionResult,
+} from './sri-client';
 
 @Injectable()
 export class SriDocumentFlowService {
@@ -38,12 +46,22 @@ export class SriDocumentFlowService {
 				'La empresa no tiene firma electrónica. Cárgala en Configuración > Empresas > Firma electrónica.',
 			);
 		}
+		if (company.cert_expires_at) {
+			const exp = new Date(`${String(company.cert_expires_at).slice(0, 10)}T23:59:59Z`);
+			if (!isNaN(exp.getTime()) && exp.getTime() < Date.now()) {
+				throw new BadRequestException(
+					`La firma electrónica caducó el ${String(company.cert_expires_at).slice(0, 10)}. Renueva el certificado .p12 en Configuración > Empresas.`,
+				);
+			}
+		}
 
 		try {
 			const xml = buildXml(company);
 			const loaded = loadP12(company.cert_p12_base64, decryptSecret(company.cert_password_enc));
 			if (loaded.notAfter.getTime() < Date.now()) {
-				throw new Error(`La firma electrónica caducó el ${loaded.notAfter.toISOString().slice(0, 10)}.`);
+				throw new Error(
+					`La firma electrónica caducó el ${loaded.notAfter.toISOString().slice(0, 10)}. Renueva el certificado .p12 en Configuración > Empresas.`,
+				);
 			}
 			return signXadesBes(xml, loaded);
 		} catch (e: any) {
@@ -59,6 +77,9 @@ export class SriDocumentFlowService {
 		try {
 			return await sriReception(signedXml, environment);
 		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				throw e;
+			}
 			throw new BadRequestException(e?.message || receptionErrorFallback);
 		}
 	}
@@ -71,7 +92,14 @@ export class SriDocumentFlowService {
 		try {
 			return await sriAuthorization(accessKey, environment);
 		} catch (e: any) {
+			if (e instanceof SriCommunicationError) {
+				throw e;
+			}
 			throw new BadRequestException(e?.message || authErrorFallback);
 		}
+	}
+
+	isAccessKeyAlreadyRegistered(reception: SriReceptionResult): boolean {
+		return isAlreadyRegisteredAccessKeyError(reception.mensajes || []);
 	}
 }

@@ -5,6 +5,7 @@ import { CompanyModuleOrmEntity } from 'src/modules/company/infrastructure/persi
 import { RolesOrmEntity, RoleModuleOrmEntity } from 'src/modules/roles/infrastructure/persistence/roles.orm-entity';
 import { UserCompanyOrmEntity } from 'src/modules/user-company/infrastructure/persistence/user-company.orm-entity';
 import { UsersOrmEntity } from 'src/modules/users/infrastructure/persistence/users.orm-entity';
+import { AuthLoginAttemptOrmEntity } from './entities/auth-login-attempt.orm-entity';
 import { JwtStrategy } from './strategies/jwt/jwt.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -30,6 +31,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
       RoleModuleOrmEntity,
       UserCompanyOrmEntity,
       UsersOrmEntity,
+      AuthLoginAttemptOrmEntity,
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

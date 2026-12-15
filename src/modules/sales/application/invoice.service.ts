@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import {
@@ -20,9 +20,11 @@ import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence
 import { buildInvoiceXml, todayInEcuador } from './sri-xml.builder';
 import { calculateInvoiceTaxes } from './tax-calculation.util';
 import { TaxService } from 'src/modules/configuration/application/tax.service';
-import { sleep, SriMessage } from './sri-client';
+import { sleep, SriCommunicationError, SriMessage } from './sri-client';
 import { generateSriAccessKey } from './sri-access-key.util';
 import { commitCorrelativeSequential, reserveNextCorrelativeSequential } from './sri-sequential.helper';
+import { SriDocumentLogService } from './sri-document-log.service';
+import { VoucherMailService } from 'src/modules/mail/voucher-mail.service';
 import { SriDocumentFlowService } from './sri-document-flow.service';
 
 export interface EmitInvoiceMessage {
@@ -59,6 +61,10 @@ export class InvoiceService {
 		private readonly taxService: TaxService,
 		@InjectDataSource()
 		private readonly dataSource: DataSource,
+		@Optional()
+		private readonly sriLogService?: SriDocumentLogService,
+		@Optional()
+		private readonly voucherMailService?: VoucherMailService,
 	) {}
 
 	private async getNextSequential(
@@ -78,13 +84,36 @@ export class InvoiceService {
 		});
 	}
 
-	async create(dto: CreateInvoiceDto, companyId: number, userId?: number) {
+	async create(dto: CreateInvoiceDto, companyId: number, userId?: number, idempotencyKey?: string) {
 		if (!dto.details || dto.details.length === 0) {
 			throw new BadRequestException('La factura debe tener al menos un ítem o servicio en el detalle.');
 		}
 
+		const resolvedKey = (idempotencyKey || (dto as any).idempotency_key || '').trim() || undefined;
+		if (resolvedKey) {
+			const existing = await this.invoiceRepo.findOne({
+				where: { company: { id: companyId }, idempotency_key: resolvedKey, deleted: false },
+				relations: ['details', 'details.taxes', 'taxes'],
+			});
+			if (existing) {
+				return existing;
+			}
+		}
+
 		// Todo en una transacción: numeración, factura y descuento de stock se confirman o se revierten juntos.
-		const saved = await this.dataSource.transaction((manager) => this.createInTransaction(manager, dto, companyId, userId));
+		const saved = await this.dataSource.transaction((manager) =>
+			this.createInTransaction(manager, dto, companyId, userId, resolvedKey),
+		);
+
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'INVOICE',
+			documentId: saved.id,
+			previousStatus: null,
+			newStatus: saved.sri_status || 'NOT_SENT',
+			sriMessage: 'Comprobante creado en el sistema.',
+			source: 'USER',
+		});
 
 		// Si la empresa tiene habilitado el envío automático al SRI, firmar y enviar de inmediato
 		try {
@@ -100,7 +129,10 @@ export class InvoiceService {
 					const errorMsg = err?.message || 'Error inesperado al enviar comprobante al SRI.';
 					const fallbackMessages = [{ identificador: 'ERR-ENVIO', mensaje: errorMsg, tipo: 'ERROR' }];
 					// Si la recepción ya respondió RECIBIDA (o el SRI ya resolvió), ese estado no se pisa con RETURNED.
-					const current = await this.invoiceRepo.findOne({ where: { id: saved.id }, select: ['id', 'sri_status', 'sri_messages'] });
+					const current = await this.invoiceRepo.findOne({
+						where: { id: saved.id, company: { id: companyId } },
+						select: ['id', 'sri_status', 'sri_messages'],
+					});
 					const currentStatus = current?.sri_status || 'NOT_SENT';
 					if (currentStatus === 'IN_PROCESS' || currentStatus === 'AUTHORIZED' || currentStatus === 'NOT_AUTHORIZED') {
 						return {
@@ -137,7 +169,13 @@ export class InvoiceService {
 		return saved;
 	}
 
-	private async createInTransaction(manager: EntityManager, dto: CreateInvoiceDto, companyId: number, userId?: number) {
+	private async createInTransaction(
+		manager: EntityManager,
+		dto: CreateInvoiceDto,
+		companyId: number,
+		userId?: number,
+		idempotencyKey?: string,
+	) {
 		const invoiceRepo = manager.getRepository(InvoiceOrmEntity);
 		const detailRepo = manager.getRepository(InvoiceDetailOrmEntity);
 		const detailTaxRepo = manager.getRepository(InvoiceDetailTaxOrmEntity);
@@ -367,6 +405,7 @@ export class InvoiceService {
 			customer_phone: dto.customer_phone?.trim() || '',
 			payment_method: dto.payment_method || '01',
 			access_key: accessKey,
+			idempotency_key: idempotencyKey || null,
 			status: 'ISSUED',
 			subtotal: taxCalc.subtotal,
 			discount_total: taxCalc.discount_total,
@@ -586,25 +625,77 @@ export class InvoiceService {
 		}
 
 		const environment = await this.sriDocumentFlow.getSriEnvironment(companyId);
+		const prevStatus = invoice.sri_status || 'NOT_SENT';
 
-		const reception = await this.sriDocumentFlow.sendReception(
-			invoice.signed_xml,
-			environment,
-			'No se pudo enviar la factura al SRI.',
-		);
+		let reception;
+		try {
+			reception = await this.sriDocumentFlow.sendReception(
+				invoice.signed_xml,
+				environment,
+				'No se pudo enviar la factura al SRI.',
+			);
+		} catch (err: any) {
+			if (err instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: err.message, tipo: 'ERROR' }];
+				await this.invoiceRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg, sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'INVOICE',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: err.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', msg);
+			}
+			throw err;
+		}
 
 		const sentAt = new Date();
 		if (reception.estado !== 'RECIBIDA') {
+			// Si el SRI indica que la clave de acceso ya fue registrada (código 43), consultar autorización en vez de fallar.
+			if (this.sriDocumentFlow.isAccessKeyAlreadyRegistered(reception)) {
+				await this.invoiceRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'IN_PROCESS', sri_sent_at: sentAt },
+				);
+				return this.checkSriAuthorization(id, companyId);
+			}
 			// DEVUELTA: el SRI rechazó el comprobante en recepción (estructura, firma, clave de acceso, etc.).
 			await this.invoiceRepo.update(
-				{ id },
+				{ id, company: { id: companyId } },
 				{ sri_status: 'RETURNED', sri_sent_at: sentAt, sri_messages: reception.mensajes, sri_response_xml: reception.rawXml },
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'INVOICE',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'RETURNED',
+				sriMessage: reception.mensajes?.[0]?.mensaje || 'Comprobante devuelto por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(id, 'RETURNED', reception.mensajes);
 		}
 
 		// Recibida: el SRI procesa de forma asíncrona; se espera un momento antes de consultar la autorización.
-		await this.invoiceRepo.update({ id }, { sri_status: 'IN_PROCESS', sri_sent_at: sentAt, sri_messages: reception.mensajes, sri_response_xml: reception.rawXml });
+		await this.invoiceRepo.update(
+			{ id, company: { id: companyId } },
+			{ sri_status: 'IN_PROCESS', sri_sent_at: sentAt, sri_messages: reception.mensajes, sri_response_xml: reception.rawXml },
+		);
+		await this.sriLogService?.record({
+			companyId,
+			documentType: 'INVOICE',
+			documentId: id,
+			previousStatus: prevStatus,
+			newStatus: 'IN_PROCESS',
+			sriMessage: 'Comprobante recibido por el SRI; consultando autorización.',
+			source: 'USER',
+		});
 		await sleep(3000);
 		try {
 			return await this.checkSriAuthorization(id, companyId);
@@ -642,12 +733,35 @@ export class InvoiceService {
 		}
 
 		const environment = await this.sriDocumentFlow.getSriEnvironment(companyId);
+		const prevStatus = invoice.sri_status || 'NOT_SENT';
 
-		const authorization = await this.sriDocumentFlow.queryAuthorization(
-			invoice.access_key,
-			environment,
-			'No se pudo consultar la autorización en el SRI.',
-		);
+		let authorization;
+		try {
+			authorization = await this.sriDocumentFlow.queryAuthorization(
+				invoice.access_key,
+				environment,
+				'No se pudo consultar la autorización en el SRI.',
+			);
+		} catch (err: any) {
+			if (err instanceof SriCommunicationError) {
+				const msg = [{ identificador: 'COM', mensaje: err.message, tipo: 'ERROR' }];
+				await this.invoiceRepo.update(
+					{ id, company: { id: companyId } },
+					{ sri_status: 'COMMUNICATION_ERROR', sri_messages: msg, sri_last_checked_at: new Date() },
+				);
+				await this.sriLogService?.record({
+					companyId,
+					documentType: 'INVOICE',
+					documentId: id,
+					previousStatus: prevStatus,
+					newStatus: 'COMMUNICATION_ERROR',
+					sriMessage: err.message,
+					source: 'USER',
+				});
+				return this.buildSriResult(id, 'COMMUNICATION_ERROR', msg);
+			}
+			throw err;
+		}
 
 		if (authorization.estado === 'AUTORIZADO') {
 			// La condición sobre status evita autorizar una factura que se anuló mientras se consultaba al SRI.
@@ -661,20 +775,40 @@ export class InvoiceService {
 					sri_authorization_date: authorization.fechaAutorizacion ? new Date(authorization.fechaAutorizacion) : new Date(),
 					sri_messages: authorization.mensajes,
 					sri_response_xml: authorization.rawXml,
+					sri_last_checked_at: new Date(),
 				})
 				.where("id = :id AND status <> 'CANCELED'", { id })
 				.execute();
 			if (!updated.affected) {
 				throw new BadRequestException('La factura fue anulada; no se actualiza su autorización en el SRI.');
 			}
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'INVOICE',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'AUTHORIZED',
+				sriMessage: 'Comprobante autorizado por el SRI.',
+				source: 'USER',
+			});
+			this.voucherMailService?.scheduleAutoEmail('INVOICE', id, companyId);
 			return this.buildSriResult(id, 'AUTHORIZED', authorization.mensajes, authorization.numeroAutorizacion ?? invoice.access_key, authorization.fechaAutorizacion);
 		}
 
 		if (authorization.estado === 'NO AUTORIZADO') {
 			await this.invoiceRepo.update(
-				{ id },
-				{ sri_status: 'NOT_AUTHORIZED', sri_messages: authorization.mensajes, sri_response_xml: authorization.rawXml },
+				{ id, company: { id: companyId } },
+				{ sri_status: 'NOT_AUTHORIZED', sri_messages: authorization.mensajes, sri_response_xml: authorization.rawXml, sri_last_checked_at: new Date() },
 			);
+			await this.sriLogService?.record({
+				companyId,
+				documentType: 'INVOICE',
+				documentId: id,
+				previousStatus: prevStatus,
+				newStatus: 'NOT_AUTHORIZED',
+				sriMessage: authorization.mensajes?.[0]?.mensaje || 'No autorizado por el SRI.',
+				source: 'USER',
+			});
 			return this.buildSriResult(id, 'NOT_AUTHORIZED', authorization.mensajes);
 		}
 
@@ -699,8 +833,8 @@ export class InvoiceService {
 		};
 	}
 
-	async emit(dto: CreateInvoiceDto, companyId: number, userId?: number): Promise<EmitInvoiceResult> {
-		const created = await this.create(dto, companyId, userId);
+	async emit(dto: CreateInvoiceDto, companyId: number, userId?: number, idempotencyKey?: string): Promise<EmitInvoiceResult> {
+		const created = await this.create(dto, companyId, userId, idempotencyKey);
 		let current = await this.findOne(created.id, companyId);
 		let sriResult: any = (created as any)?.sri_result;
 		let stage: EmitInvoiceResult['stage'] = current.sign_status === 'SIGNED' ? 'SIGNED' : 'CREATED';

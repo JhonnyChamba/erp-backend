@@ -51,7 +51,7 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 		const cols: Record<string, any> = {};
 		for (const k of [
 			'address_matriz', 'phone', 'email', 'obligated_accounting', 'special_taxpayer', 'tax_regime',
-			'sri_environment', 'auto_send_sri', 'default_establishment', 'default_emission_point', 'cert_file_name',
+			'sri_environment', 'auto_send_sri', 'auto_send_email', 'default_establishment', 'default_emission_point', 'cert_file_name',
 			'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_from_name', 'smtp_from_email', 'logo_url',
 		]) {
 			if (f[k] !== undefined) cols[k] = f[k] === '' ? null : f[k];
@@ -435,6 +435,19 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 	}
 
 	private toDomain(entity: CompanyOrmEntity): Company {
+		let certDaysRemaining: number | null = null;
+		let certExpiringSoon = false;
+		let certExpired = false;
+		if (entity.cert_expires_at) {
+			const exp = new Date(`${String(entity.cert_expires_at).slice(0, 10)}T23:59:59Z`);
+			if (!isNaN(exp.getTime())) {
+				const diffDays = Math.ceil((exp.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+				certDaysRemaining = diffDays;
+				certExpired = diffDays < 0;
+				certExpiringSoon = diffDays >= 0 && diffDays <= 30;
+			}
+		}
+
 		return new Company(
 			entity.id,
 			entity.ruc,
@@ -455,10 +468,14 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 				tax_regime: entity.tax_regime ?? 'GENERAL',
 				sri_environment: entity.sri_environment ?? '1',
 				auto_send_sri: Boolean(entity.auto_send_sri),
+				auto_send_email: entity.auto_send_email !== false,
 				default_establishment: entity.default_establishment ?? '001',
 				default_emission_point: entity.default_emission_point ?? '001',
 				cert_file_name: entity.cert_file_name ?? '',
 				cert_expires_at: entity.cert_expires_at ?? '',
+				cert_days_remaining: certDaysRemaining,
+				cert_expiring_soon: certExpiringSoon,
+				cert_expired: certExpired,
 				has_certificate: Boolean(entity.cert_file_name),
 				smtp_host: entity.smtp_host ?? '',
 				smtp_port: entity.smtp_port ?? 587,
