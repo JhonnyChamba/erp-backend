@@ -11,6 +11,7 @@ import { UserCompanyOrmEntity } from 'src/modules/user-company/infrastructure/pe
 import { Company } from '../../domain/entities/company.entity';
 import { encryptSecret } from 'src/common/crypto/secret-crypto';
 import { inspectP12 } from '../../application/cert-inspector.util';
+import { AccessControlService } from 'src/auth/access-control.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Injectable } from '@nestjs/common';
 import { In, Repository } from 'typeorm';
@@ -430,6 +431,7 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 		);
 
 		const updated = await this.repo.findOne({ where: { id: company.id } });
+		AccessControlService.clearCache(company.id);
 
 		return this.toDomain(updated);
 	}

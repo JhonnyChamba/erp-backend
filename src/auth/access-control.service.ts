@@ -38,6 +38,7 @@ export interface UserCompanyAccessResponse {
 	subModuleCodes: string[];
 	allowedUrls: string[];
 	menu: MenuModuleItem[];
+	auto_send_sri?: boolean;
 }
 
 @Injectable()
@@ -165,12 +166,18 @@ export class AccessControlService {
 		}
 
 		// 1. Verificar usuario actual en BD por si cambió su flag de super_admin o multi_company después de emitir el token
-		const dbUser = userId
-			? await this.usersRepo.findOne({
-					where: { id: userId, deleted: false },
-					relations: ['role', 'company'],
-				})
-			: null;
+		const [dbUser, companyRow] = await Promise.all([
+			userId
+				? this.usersRepo.findOne({
+						where: { id: userId, deleted: false },
+						relations: ['role', 'company'],
+					})
+				: Promise.resolve(null),
+			this.companyModuleRepo.manager
+				.query(`SELECT auto_send_sri FROM tab_company WHERE id = $1 LIMIT 1`, [targetCompanyId])
+				.catch(() => []),
+		]);
+		const autoSendSri = Boolean(companyRow?.[0]?.auto_send_sri);
 
 		const isSuperAdmin = Boolean(
 			dbUser ? dbUser.super_admin || dbUser.developer : userPayload?.super_admin || userPayload?.developer,
@@ -223,6 +230,7 @@ export class AccessControlService {
 				subModuleCodes: [],
 				allowedUrls: [],
 				menu: [],
+				auto_send_sri: autoSendSri,
 			};
 			AccessControlService.cache.set(cacheKey, {
 				expiresAt: Date.now() + AccessControlService.CACHE_TTL_MS,
@@ -308,6 +316,7 @@ export class AccessControlService {
 				subModuleCodes: allowedSubMods.map((sm) => sm.code),
 				allowedUrls,
 				menu,
+				auto_send_sri: autoSendSri,
 			};
 
 			AccessControlService.cache.set(cacheKey, {
@@ -362,6 +371,7 @@ export class AccessControlService {
 				subModuleCodes: [],
 				allowedUrls: [],
 				menu: [],
+				auto_send_sri: autoSendSri,
 			};
 			AccessControlService.cache.set(cacheKey, {
 				expiresAt: Date.now() + AccessControlService.CACHE_TTL_MS,
@@ -464,6 +474,7 @@ export class AccessControlService {
 			subModuleCodes: effectiveSubModules.map((sm) => sm.code),
 			allowedUrls,
 			menu,
+			auto_send_sri: autoSendSri,
 		};
 
 		AccessControlService.cache.set(cacheKey, {

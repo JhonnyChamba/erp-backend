@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { ContactBaseOrmEntity, ContactCategoryOrmEntity, CustomerOrmEntity, ProviderOrmEntity, SellerOrmEntity } from '../infrastructure/persistence/contacts.orm-entity';
 import { CONTACT_CATEGORY_TYPES, ContactCategoryDto, CustomerDto, ProviderDto, SellerDto } from './dto/contacts.dto';
 
@@ -110,7 +110,7 @@ export class ContactsService {
 		this.requireFields(kind, data);
 		data.num_document = this.validateDocument(kind, data.tipo_documento, data.num_document);
 		await this.assertUnique(kind, companyId, data.num_document);
-		await this.assertCategoryValid(kind, companyId, data.category_id);
+		await this.assertCategoryValid(kind, companyId, data.category_id, { requireActive: true });
 
 		const repo = this.repo(kind);
 		const saved = await repo.save(repo.create({ ...data, company_id: companyId, created_by: userId, estado: data.estado || 'activo', deleted: false }));
@@ -130,8 +130,16 @@ export class ContactsService {
 		} else if (data.razon_social === '') {
 			throw new BadRequestException('La razón social no puede quedar vacía.');
 		}
-		if (data.category_id !== undefined) {
-			await this.assertCategoryValid(kind, companyId, data.category_id);
+		const nextCategoryId = data.category_id !== undefined ? data.category_id : entity.category_id;
+		const nextEstado = data.estado ?? entity.estado;
+		if (data.category_id !== undefined && data.category_id !== entity.category_id) {
+			await this.assertCategoryValid(kind, companyId, data.category_id, { requireActive: true });
+		}
+		if (nextEstado === 'activo' && nextCategoryId !== undefined && nextCategoryId !== null) {
+			await this.assertCategoryValid(kind, companyId, nextCategoryId, {
+				requireActive: true,
+				activateError: true,
+			});
 		}
 
 		// company_id y created_at nunca se modifican desde el cliente (el DTO no los admite)
@@ -141,7 +149,14 @@ export class ContactsService {
 
 	async toggleStatus(kind: ContactKind, id: number, companyId: number) {
 		const entity = await this.findEntity(kind, id, companyId);
-		entity.estado = entity.estado === 'activo' ? 'inactivo' : 'activo';
+		const nextEstado = entity.estado === 'activo' ? 'inactivo' : 'activo';
+		if (nextEstado === 'activo' && entity.category_id !== undefined && entity.category_id !== null) {
+			await this.assertCategoryValid(kind, companyId, entity.category_id, {
+				requireActive: true,
+				activateError: true,
+			});
+		}
+		entity.estado = nextEstado;
 		return this.toItem(kind, await this.repo(kind).save(entity));
 	}
 
@@ -375,13 +390,68 @@ export class ContactsService {
 		return kind === 'customer' ? 'CLIENTE' : kind === 'provider' ? 'PROVEEDOR' : 'VENDEDOR';
 	}
 
-	private async assertCategoryValid(kind: ContactKind, companyId: number, categoryId?: number | null) {
+	private entityClassByCategoryType(categoryType: string) {
+		if (categoryType === 'CLIENTE') return CustomerOrmEntity;
+		if (categoryType === 'PROVEEDOR') return ProviderOrmEntity;
+		return SellerOrmEntity;
+	}
+
+	private repoByCategoryType(categoryType: string): Repository<any> {
+		if (categoryType === 'CLIENTE') return this.customerRepo;
+		if (categoryType === 'PROVEEDOR') return this.providerRepo;
+		return this.sellerRepo;
+	}
+
+	private async saveCategoryAndCascadeDisable(
+		entity: ContactCategoryOrmEntity,
+		companyId: number,
+		wasActive: boolean,
+	): Promise<ContactCategoryOrmEntity> {
+		const shouldDeactivate = wasActive && !entity.status;
+		if (!shouldDeactivate) {
+			return await this.categoryRepo.save(entity);
+		}
+
+		const manager = this.categoryRepo.manager;
+		if (manager?.transaction) {
+			return await manager.transaction(async (txManager: EntityManager) => {
+				const saved = await txManager.save(ContactCategoryOrmEntity, entity);
+				await txManager.update(
+					this.entityClassByCategoryType(entity.category_type),
+					{ company_id: companyId, category_id: entity.id, deleted: false, estado: 'activo' },
+					{ estado: 'inactivo' },
+				);
+				return saved;
+			});
+		}
+
+		const saved = await this.categoryRepo.save(entity);
+		await this.repoByCategoryType(entity.category_type).update(
+			{ company_id: companyId, category_id: entity.id, deleted: false, estado: 'activo' },
+			{ estado: 'inactivo' },
+		);
+		return saved;
+	}
+
+	private async assertCategoryValid(
+		kind: ContactKind,
+		companyId: number,
+		categoryId?: number | null,
+		options?: { requireActive?: boolean; activateError?: boolean },
+	) {
 		if (categoryId === undefined || categoryId === null) return;
 		const expectedType = this.expectedCategoryType(kind);
 		const cat = await this.categoryRepo.findOne({ where: { id: categoryId, company_id: companyId, deleted: false } });
 		if (!cat) throw new BadRequestException('La categoría seleccionada no existe.');
 		if (cat.category_type !== expectedType) {
 			throw new BadRequestException(`La categoría seleccionada no corresponde al tipo ${expectedType}.`);
+		}
+		if (options?.requireActive && !cat.status) {
+			throw new BadRequestException(
+				options.activateError
+					? 'No se puede activar este registro mientras su categoría esté inactiva. Actualiza la categoría o vuelve a habilitarla.'
+					: 'La categoría seleccionada está inactiva. Habilítala o elige una categoría activa.',
+			);
 		}
 	}
 
@@ -469,19 +539,21 @@ export class ContactsService {
 		if (dto.description !== undefined) {
 			entity.description = dto.description?.trim() || '';
 		}
+		const wasActive = entity.status;
 		if (dto.status !== undefined) {
 			entity.status = Boolean(dto.status);
 		}
 		if (userId) entity.updated_by = userId;
 
-		return this.toCategoryItem(await this.categoryRepo.save(entity));
+		return this.toCategoryItem(await this.saveCategoryAndCascadeDisable(entity, companyId, wasActive));
 	}
 
 	async toggleCategoryStatus(id: number, companyId: number) {
 		const entity = await this.categoryRepo.findOne({ where: { id, company_id: companyId, deleted: false } });
 		if (!entity) throw new NotFoundException('Categoría no encontrada.');
+		const wasActive = entity.status;
 		entity.status = !entity.status;
-		return this.toCategoryItem(await this.categoryRepo.save(entity));
+		return this.toCategoryItem(await this.saveCategoryAndCascadeDisable(entity, companyId, wasActive));
 	}
 
 	async removeCategory(id: number, companyId: number) {
