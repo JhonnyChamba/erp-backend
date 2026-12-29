@@ -64,7 +64,7 @@ function buildInfoTributaria(
 		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
 		`${tag('ruc', company.ruc)}${tag('claveAcceso', accessKey)}${tag('codDoc', codDoc)}` +
 		`${tag('estab', estab)}${tag('ptoEmi', ptoEmi)}${tag('secuencial', sequential)}` +
-		`${tag('dirMatriz', company.address_matriz)}${rimpe}${agenteRetencion}</infoTributaria>`
+		`${tag('dirMatriz', company.address_matriz)}${agenteRetencion}${rimpe}</infoTributaria>`
 	);
 }
 

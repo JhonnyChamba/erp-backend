@@ -79,14 +79,33 @@ describe('sri-xml.builder', () => {
 		);
 	});
 
-	it('incluye <agenteRetencion> en infoTributaria solo cuando está configurado en la empresa', () => {
-		const xmlWithout = buildInvoiceXml(baseInvoice, baseCompany);
-		expect(xmlWithout).not.toContain('<agenteRetencion>');
+	it('maneja <agenteRetencion> y <contribuyenteRimpe> en infoTributaria en el orden oficial del SRI', () => {
+		const xmlNone = buildInvoiceXml(baseInvoice, baseCompany);
+		expect(xmlNone).not.toContain('<agenteRetencion>');
+		expect(xmlNone).not.toContain('<contribuyenteRimpe>');
 
-		const xmlWith = buildInvoiceXml(baseInvoice, {
+		const xmlOnlyAgent = buildInvoiceXml(baseInvoice, {
 			...baseCompany,
 			retention_agent: '1',
 		});
-		expect(xmlWith).toContain('<agenteRetencion>1</agenteRetencion></infoTributaria>');
+		expect(xmlOnlyAgent).toContain('<agenteRetencion>1</agenteRetencion></infoTributaria>');
+		expect(xmlOnlyAgent).not.toContain('<contribuyenteRimpe>');
+
+		const xmlOnlyRimpe = buildInvoiceXml(baseInvoice, {
+			...baseCompany,
+			tax_regime: 'RIMPE_EMPRENDEDOR',
+		});
+		expect(xmlOnlyRimpe).not.toContain('<agenteRetencion>');
+		expect(xmlOnlyRimpe).toContain('<contribuyenteRimpe>CONTRIBUYENTE RÉGIMEN RIMPE</contribuyenteRimpe></infoTributaria>');
+
+		const xmlBoth = buildInvoiceXml(baseInvoice, {
+			...baseCompany,
+			retention_agent: '1',
+			tax_regime: 'RIMPE_EMPRENDEDOR',
+		});
+		expect(xmlBoth).toContain(
+			'<agenteRetencion>1</agenteRetencion><contribuyenteRimpe>CONTRIBUYENTE RÉGIMEN RIMPE</contribuyenteRimpe></infoTributaria>',
+		);
+		expect(xmlBoth.indexOf('<agenteRetencion>')).toBeLessThan(xmlBoth.indexOf('<contribuyenteRimpe>'));
 	});
 });

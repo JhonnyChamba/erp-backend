@@ -1,5 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
-import { UsersOrmEntity } from 'src/modules/users/infrastructure/persistence/users.orm-entity';
+import { UsersOrmEntity } from '../../modules/users/infrastructure/persistence/users.orm-entity';
 
 @Entity('tab_password_reset_token')
 export class PasswordResetTokenOrmEntity {

@@ -2,10 +2,12 @@ import { Controller, Get, Headers, Param, ParseIntPipe, Query, Req, Res, UseGuar
 import { AuthGuard } from '@nestjs/passport';
 import type { Response } from 'express';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { requireCompanyId } from 'src/common/http/company-context';
 import { BulkImportsService } from '../application/bulk-imports.service';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-003', '/inventario', 'MOD-004', '/contactos')
 @Controller('bulk-imports')
 export class BulkImportsController {
 	constructor(private readonly bulkImportsService: BulkImportsService) {}
