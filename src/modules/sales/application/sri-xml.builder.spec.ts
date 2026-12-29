@@ -78,4 +78,15 @@ describe('sri-xml.builder', () => {
 			'<pago><formaPago>19</formaPago><total>60.00</total><plazo>30</plazo><unidadTiempo>dias</unidadTiempo></pago>',
 		);
 	});
+
+	it('incluye <agenteRetencion> en infoTributaria solo cuando está configurado en la empresa', () => {
+		const xmlWithout = buildInvoiceXml(baseInvoice, baseCompany);
+		expect(xmlWithout).not.toContain('<agenteRetencion>');
+
+		const xmlWith = buildInvoiceXml(baseInvoice, {
+			...baseCompany,
+			retention_agent: '1',
+		});
+		expect(xmlWith).toContain('<agenteRetencion>1</agenteRetencion></infoTributaria>');
+	});
 });

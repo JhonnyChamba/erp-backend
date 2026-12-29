@@ -40,6 +40,9 @@ export class CompanyOrmEntity {
 	@Column({ type: 'varchar', length: 20, nullable: true })
 	special_taxpayer: string; // Nº resolución contribuyente especial
 
+	@Column({ type: 'varchar', length: 20, nullable: true })
+	retention_agent: string; // Nº resolución agente de retención SRI
+
 	@Column({ type: 'varchar', length: 60, nullable: true })
 	tax_regime: string; // GENERAL | RIMPE_EMPRENDEDOR | RIMPE_NEGOCIO_POPULAR
 

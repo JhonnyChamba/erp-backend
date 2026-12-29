@@ -8,6 +8,7 @@ export class CompanyExtraDto {
 	@IsOptional() @IsString() @MaxLength(150) email?: string;
 	@IsOptional() @IsBoolean() obligated_accounting?: boolean;
 	@IsOptional() @IsString() @MaxLength(20) special_taxpayer?: string;
+	@IsOptional() @IsString() @MaxLength(20) retention_agent?: string;
 	@IsOptional() @IsString() @MaxLength(60) tax_regime?: string;
 	@IsOptional() @IsIn(['1', '2']) sri_environment?: string;
 	@IsOptional() @IsBoolean() auto_send_sri?: boolean;

@@ -5,7 +5,7 @@ import { CompanyFiscalData, CompanySecretsInput } from '../domain/entities/compa
 const MAX_P12_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 const FISCAL_KEYS: (keyof CompanyFiscalData)[] = [
-	'address_matriz', 'phone', 'email', 'obligated_accounting', 'special_taxpayer', 'tax_regime',
+	'address_matriz', 'phone', 'email', 'obligated_accounting', 'special_taxpayer', 'retention_agent', 'tax_regime',
 	'sri_environment', 'auto_send_sri', 'auto_send_email', 'default_establishment', 'default_emission_point', 'cert_file_name', 'cert_expires_at',
 	'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_from_name', 'smtp_from_email',
 ];

@@ -51,7 +51,7 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 		const s = company.secrets || {};
 		const cols: Record<string, any> = {};
 		for (const k of [
-			'address_matriz', 'phone', 'email', 'obligated_accounting', 'special_taxpayer', 'tax_regime',
+			'address_matriz', 'phone', 'email', 'obligated_accounting', 'special_taxpayer', 'retention_agent', 'tax_regime',
 			'sri_environment', 'auto_send_sri', 'auto_send_email', 'default_establishment', 'default_emission_point', 'cert_file_name',
 			'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_from_name', 'smtp_from_email', 'logo_url',
 		]) {
@@ -467,6 +467,7 @@ export class CompanyRepositoryImpl implements CompanyRepository {
 				email: entity.email ?? '',
 				obligated_accounting: entity.obligated_accounting ?? false,
 				special_taxpayer: entity.special_taxpayer ?? '',
+				retention_agent: entity.retention_agent ?? '',
 				tax_regime: entity.tax_regime ?? 'GENERAL',
 				sri_environment: entity.sri_environment ?? '1',
 				auto_send_sri: Boolean(entity.auto_send_sri),

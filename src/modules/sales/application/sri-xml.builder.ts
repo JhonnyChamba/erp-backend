@@ -40,6 +40,34 @@ const ddmmyyyy = (d: string | Date) => {
 
 const tag = (name: string, value: any) => `<${name}>${esc(value)}</${name}>`;
 
+function buildInfoTributaria(
+	company: CompanyOrmEntity,
+	codDoc: string,
+	estab: string,
+	ptoEmi: string,
+	sequential: string,
+	accessKey: string,
+): string {
+	let rimpe = '';
+	if (company.tax_regime === 'RIMPE_EMPRENDEDOR') {
+		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE RÉGIMEN RIMPE');
+	} else if (company.tax_regime === 'RIMPE_NEGOCIO_POPULAR') {
+		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE');
+	}
+	const agenteRetencion = company.retention_agent?.trim()
+		? tag('agenteRetencion', company.retention_agent.trim())
+		: '';
+
+	return (
+		`<infoTributaria>${tag('ambiente', company.sri_environment || '1')}${tag('tipoEmision', '1')}` +
+		`${tag('razonSocial', company.business_name)}` +
+		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
+		`${tag('ruc', company.ruc)}${tag('claveAcceso', accessKey)}${tag('codDoc', codDoc)}` +
+		`${tag('estab', estab)}${tag('ptoEmi', ptoEmi)}${tag('secuencial', sequential)}` +
+		`${tag('dirMatriz', company.address_matriz)}${rimpe}${agenteRetencion}</infoTributaria>`
+	);
+}
+
 /**
  * Genera el XML de factura (versión 1.1.0) en forma canónica: sin espacios entre
  * etiquetas ni etiquetas vacías autocerradas, requisito para que la firma sea válida.
@@ -66,20 +94,14 @@ export function buildInvoiceXml(inv: InvoiceOrmEntity, company: CompanyOrmEntity
 		)
 		.join('');
 
-	let rimpe = '';
-	if (company.tax_regime === 'RIMPE_EMPRENDEDOR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE RÉGIMEN RIMPE');
-	} else if (company.tax_regime === 'RIMPE_NEGOCIO_POPULAR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE');
-	}
-
-	const infoTributaria =
-		`<infoTributaria>${tag('ambiente', company.sri_environment || '1')}${tag('tipoEmision', '1')}` +
-		`${tag('razonSocial', company.business_name)}` +
-		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
-		`${tag('ruc', company.ruc)}${tag('claveAcceso', inv.access_key)}${tag('codDoc', '01')}` +
-		`${tag('estab', inv.establishment)}${tag('ptoEmi', inv.emission_point)}${tag('secuencial', inv.sequential)}` +
-		`${tag('dirMatriz', company.address_matriz)}${rimpe}</infoTributaria>`;
+	const infoTributaria = buildInfoTributaria(
+		company,
+		'01',
+		inv.establishment,
+		inv.emission_point,
+		inv.sequential,
+		inv.access_key,
+	);
 
 	const paymentRows =
 		Array.isArray((inv as any).payments) && (inv as any).payments.length > 0
@@ -183,20 +205,14 @@ export function buildCreditNoteXml(cn: CreditNoteOrmEntity, company: CompanyOrmE
 		)
 		.join('');
 
-	let rimpe = '';
-	if (company.tax_regime === 'RIMPE_EMPRENDEDOR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE RÉGIMEN RIMPE');
-	} else if (company.tax_regime === 'RIMPE_NEGOCIO_POPULAR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE');
-	}
-
-	const infoTributaria =
-		`<infoTributaria>${tag('ambiente', company.sri_environment || '1')}${tag('tipoEmision', '1')}` +
-		`${tag('razonSocial', company.business_name)}` +
-		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
-		`${tag('ruc', company.ruc)}${tag('claveAcceso', cn.access_key)}${tag('codDoc', '04')}` +
-		`${tag('estab', cn.establishment)}${tag('ptoEmi', cn.emission_point)}${tag('secuencial', cn.sequential)}` +
-		`${tag('dirMatriz', company.address_matriz)}${rimpe}</infoTributaria>`;
+	const infoTributaria = buildInfoTributaria(
+		company,
+		'04',
+		cn.establishment,
+		cn.emission_point,
+		cn.sequential,
+		cn.access_key,
+	);
 
 	const isFinal = cn.customer_id_type === '07';
 	const modDateStr = cn.modified_document_date ? ddmmyyyy(cn.modified_document_date) : ddmmyyyy(cn.issue_date);
@@ -279,20 +295,14 @@ export function buildRetentionXml(
 	details: SriXmlRetentionDetail[],
 	company: CompanyOrmEntity,
 ): string {
-	let rimpe = '';
-	if (company.tax_regime === 'RIMPE_EMPRENDEDOR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE RÉGIMEN RIMPE');
-	} else if (company.tax_regime === 'RIMPE_NEGOCIO_POPULAR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE');
-	}
-
-	const infoTributaria =
-		`<infoTributaria>${tag('ambiente', company.sri_environment || '1')}${tag('tipoEmision', '1')}` +
-		`${tag('razonSocial', company.business_name)}` +
-		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
-		`${tag('ruc', company.ruc)}${tag('claveAcceso', ret.access_key)}${tag('codDoc', '07')}` +
-		`${tag('estab', ret.establishment)}${tag('ptoEmi', ret.emission_point)}${tag('secuencial', ret.sequential)}` +
-		`${tag('dirMatriz', company.address_matriz)}${rimpe}</infoTributaria>`;
+	const infoTributaria = buildInfoTributaria(
+		company,
+		'07',
+		ret.establishment,
+		ret.emission_point,
+		ret.sequential,
+		ret.access_key,
+	);
 
 	const infoCompRetencion =
 		`<infoCompRetencion>${tag('fechaEmision', ddmmyyyy(ret.issue_date))}` +
@@ -406,20 +416,14 @@ export function buildPurchaseLiquidationXml(
 		)
 		.join('');
 
-	let rimpe = '';
-	if (company.tax_regime === 'RIMPE_EMPRENDEDOR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE RÉGIMEN RIMPE');
-	} else if (company.tax_regime === 'RIMPE_NEGOCIO_POPULAR') {
-		rimpe = tag('contribuyenteRimpe', 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE');
-	}
-
-	const infoTributaria =
-		`<infoTributaria>${tag('ambiente', company.sri_environment || '1')}${tag('tipoEmision', '1')}` +
-		`${tag('razonSocial', company.business_name)}` +
-		(company.trade_name ? tag('nombreComercial', company.trade_name) : '') +
-		`${tag('ruc', company.ruc)}${tag('claveAcceso', liq.access_key)}${tag('codDoc', '03')}` +
-		`${tag('estab', liq.establishment)}${tag('ptoEmi', liq.emission_point)}${tag('secuencial', liq.sequential)}` +
-		`${tag('dirMatriz', company.address_matriz)}${rimpe}</infoTributaria>`;
+	const infoTributaria = buildInfoTributaria(
+		company,
+		'03',
+		liq.establishment,
+		liq.emission_point,
+		liq.sequential,
+		liq.access_key,
+	);
 
 	const infoLiquidacionCompra =
 		`<infoLiquidacionCompra>${tag('fechaEmision', ddmmyyyy(liq.issue_date))}` +

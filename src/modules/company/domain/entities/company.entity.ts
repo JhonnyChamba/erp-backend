@@ -5,6 +5,7 @@ export interface CompanyFiscalData {
 	email?: string;
 	obligated_accounting?: boolean;
 	special_taxpayer?: string;
+	retention_agent?: string;
 	tax_regime?: string;
 	sri_environment?: string;
 	auto_send_sri?: boolean;
