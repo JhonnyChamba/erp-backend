@@ -1,11 +1,13 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { ContactsService } from '../application/contacts.service';
 import { BulkCreateProvidersDto, ProviderDto } from '../application/dto/contacts.dto';
 
 // La empresa la valida CompanyAccessGuard (pertenencia del usuario) y queda en req.companyId.
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-004', '/contactos', '/contactos?tab=proveedores', '/proveedores')
 @Controller('providers')
 export class ProvidersController {
 	constructor(private readonly contactsService: ContactsService) {}

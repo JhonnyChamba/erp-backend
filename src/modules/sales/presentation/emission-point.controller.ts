@@ -13,10 +13,12 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { EmissionPointService } from '../application/emission-point.service';
 import { CreateEmissionPointDto, UpdateEmissionPointDto, UpdateSequenceDto } from '../application/dto/emission-point.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-001', '/ventas/puntos-emision', '/ventas/facturas', '/ventas/notas-credito', '/ventas')
 @Controller('sales/emission-points')
 export class EmissionPointController {
 	constructor(private readonly emissionPointService: EmissionPointService) {}

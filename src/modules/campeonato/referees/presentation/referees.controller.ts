@@ -13,10 +13,12 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { RefereesService } from '../application/referees.service';
 import { CreateRefereeDto, UpdateRefereeDto } from '../application/dto/referee.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-010', '/campeonato')
 @Controller('campeonato/referees')
 export class RefereesController {
   constructor(private readonly service: RefereesService) {}

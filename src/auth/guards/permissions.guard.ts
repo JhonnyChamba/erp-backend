@@ -39,25 +39,57 @@ export class PermissionsGuard implements CanActivate {
 			throw new ForbiddenException('Usuario no autenticado');
 		}
 
+		if (await this.accessControlService.isSuperAdmin(user)) {
+			return true;
+		}
+
 		const companyId = Number(
-			request.headers['x-company-id'] ||
+			request.companyId ||
+				request.headers?.['x-company-id'] ||
 				request.query?.companyId ||
+				request.query?.company_id ||
 				request.body?.companyId ||
+				request.body?.company_id ||
 				user.company_id ||
-				1,
+				0,
 		);
 
+		if (!Number.isInteger(companyId) || companyId <= 0) {
+			throw new ForbiddenException('Empresa no válida o no especificada');
+		}
+
 		const access = await this.accessControlService.getUserCompanyAccess(user, companyId);
+		if (access.isSuperAdmin) {
+			return true;
+		}
 		if (!access.hasActiveSubscription) {
 			throw new ForbiddenException('La empresa no cuenta con una suscripción activa.');
 		}
 
 		const allowedCodes = new Set<string>([
-			...access.moduleCodes.map((c) => c.toUpperCase()),
-			...access.subModuleCodes.map((c) => c.toUpperCase()),
+			...(access.moduleCodes || []).map((c) => c.toUpperCase()),
+			...(access.subModuleCodes || []).map((c) => c.toUpperCase()),
 		]);
+		const allowedUrls = (access.allowedUrls || []).map((u) => (u || '').trim().toLowerCase()).filter(Boolean);
 
-		const hasPermission = requiredCodes.some((code) => allowedCodes.has(code.toUpperCase()));
+		const matchesRequirement = (requirement: string): boolean => {
+			const trimmed = requirement.trim();
+			if (!trimmed) return false;
+			if (!trimmed.startsWith('/')) {
+				return allowedCodes.has(trimmed.toUpperCase());
+			}
+			const reqLower = trimmed.toLowerCase();
+			const reqBase = reqLower.split('?')[0];
+			return allowedUrls.some((url) => {
+				const urlBase = url.split('?')[0];
+				if (reqLower.includes('?')) {
+					return url === reqLower || url.startsWith(`${reqLower}&`) || url === reqBase;
+				}
+				return urlBase === reqBase || urlBase.startsWith(`${reqBase}/`);
+			});
+		};
+
+		const hasPermission = requiredCodes.some(matchesRequirement);
 		if (!hasPermission) {
 			throw new ForbiddenException(
 				`No tienes permisos en esta empresa para acceder al recurso (${requiredCodes.join(', ')})`,

@@ -13,11 +13,13 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { SuperAdminGuard } from 'src/auth/guards/super-admin.guard';
 import { StageFormatsService } from '../application/stage-formats.service';
 import { CreateStageFormatDto, UpdateStageFormatDto } from '../application/dto/stage-format.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-010', '/campeonato')
 @Controller('campeonato/stage-formats')
 export class StageFormatsController {
   constructor(private readonly service: StageFormatsService) {}

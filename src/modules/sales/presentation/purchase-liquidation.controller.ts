@@ -4,6 +4,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { PurchaseLiquidationService } from '../application/purchase-liquidation.service';
 import { CreatePurchaseLiquidationDto } from '../application/dto/create-purchase-liquidation.dto';
 import { ResendEmailDto } from '../application/dto/resend-email.dto';
@@ -11,7 +12,8 @@ import { SriDocumentLogService } from '../application/sri-document-log.service';
 import { VoucherMailService } from 'src/modules/mail/voucher-mail.service';
 
 @Controller('sales/purchase-liquidations')
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-001', 'MOD-002', '/compras/liquidaciones', '/ventas/liquidaciones', '/ventas', '/compras')
 export class PurchaseLiquidationController {
 	constructor(
 		private readonly liquidationService: PurchaseLiquidationService,

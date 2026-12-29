@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { CreateWorkOrderUseCase } from '../application/use-cases/create-work-order.use-case';
 import { ListWorkOrdersUseCase } from '../application/use-cases/list-work-orders.use-case';
 import { GetWorkOrderUseCase } from '../application/use-cases/get-work-order.use-case';
@@ -25,7 +26,8 @@ import { ListWorkOrdersDto } from '../application/dto/list-work-orders.dto';
 import { UpdateWorkOrderStatusDto } from '../application/dto/update-work-order-status.dto';
 import { WorkOrderRepository } from '../domain/repositories/work-order.repository';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('/servicio-tecnico', '/servicio-tecnico/ordenes')
 @Controller('technical-service')
 export class WorkOrderController {
   constructor(

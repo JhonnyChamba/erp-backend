@@ -3,10 +3,12 @@ import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuard
 import { AuthGuard } from '@nestjs/passport';
 import { SuperAdminGuard } from 'src/auth/guards/super-admin.guard';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { CompetitionLapsService } from '../application/competition-laps.service';
 import { CreateCompetitionLapDto, UpdateCompetitionLapDto } from '../application/dto/competition-lap.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-010', '/campeonato')
 @Controller('campeonato/competition-laps')
 export class CompetitionLapsController {
   constructor(private readonly service: CompetitionLapsService) {}

@@ -1,4 +1,5 @@
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { CreateRolesUseCase } from "../application/use-cases/create-roles.use-case";
 import { UpdateRolesUseCase } from "../application/use-cases/update-roles.use-case";
 import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
@@ -9,7 +10,8 @@ import { UpdateRolesDto } from "../application/dto/update-roles.dto";
 import { ListRolesDto } from "../application/dto/list-roles.dto";
 import { AuthGuard } from "@nestjs/passport";
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-006', '/configuracion', '/configuracion?tab=roles')
 @Controller('roles')
 export class RolesController {
 	constructor(

@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { SuperAdminGuard } from 'src/auth/guards/super-admin.guard';
 import { DivisionGroupsService } from '../application/division-groups.service';
 import {
@@ -21,7 +22,8 @@ import {
   UpdateDivisionGroupDto,
 } from '../application/dto/division-group.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-010', '/campeonato')
 @Controller('campeonato/division-groups')
 export class DivisionGroupsController {
   constructor(private readonly service: DivisionGroupsService) {}

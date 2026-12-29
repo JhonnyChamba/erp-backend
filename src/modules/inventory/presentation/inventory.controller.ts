@@ -1,11 +1,13 @@
 import { CreateInventoryItemDto, UpdateInventoryItemDto, BulkCreateInventoryItemsDto, CreateInventoryServiceDto, UpdateInventoryServiceDto, BulkCreateInventoryServicesDto, CreateInventorySubcontractDto, UpdateInventorySubcontractDto, BulkCreateInventorySubcontractsDto, CreateInventoryCategoryDto, UpdateInventoryCategoryDto, BulkCreateInventoryCategoriesDto, CreateInventoryWarehouseDto, UpdateInventoryWarehouseDto, BulkCreateInventoryWarehousesDto, CreateUnifiedItemDto, UpdateUnifiedItemDto, CreateInventoryTransferDto, CreateInventoryAdjustmentDto } from '../application/dto/inventory.dto';
 import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { InventoryService } from '../application/inventory.service';
 import { AuthGuard } from '@nestjs/passport';
 import { requireCompanyId } from 'src/common/http/company-context';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-003', '/inventario')
 @Controller('inventory')
 export class InventoryController {
 	constructor(private readonly inventoryService: InventoryService) { }

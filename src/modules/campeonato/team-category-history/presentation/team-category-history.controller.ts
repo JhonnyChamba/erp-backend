@@ -11,10 +11,12 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import { requireCompanyId } from 'src/common/http/company-context';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { TeamCategoryHistoryService } from '../application/team-category-history.service';
 import { CreateTeamCategoryHistoryDto } from '../application/dto/team-category-history.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-010', '/campeonato')
 @Controller('campeonato/team-category-history')
 export class TeamCategoryHistoryController {
   constructor(private readonly service: TeamCategoryHistoryService) {}

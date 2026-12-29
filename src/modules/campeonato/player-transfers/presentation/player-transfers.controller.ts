@@ -12,6 +12,7 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import { requireCompanyId } from 'src/common/http/company-context';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { PlayerTransfersService } from '../application/player-transfers.service';
 import {
   CreatePlayerTransferDto,
@@ -19,7 +20,8 @@ import {
   FilterTransferQueryDto,
 } from '../application/dto/player-transfer.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-010', '/campeonato')
 @Controller('campeonato/player-transfers')
 export class PlayerTransfersController {
   constructor(private readonly service: PlayerTransfersService) {}

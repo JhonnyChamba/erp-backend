@@ -13,10 +13,12 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { EmployeeCategoryService } from '../application/employee-category.service';
 import { CreateEmployeeCategoryDto, UpdateEmployeeCategoryDto } from '../application/dto/employee-category.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-008', '/talento-humano/categorias', '/rrhh/categorias', '/talento-humano')
 @Controller('hr/categories')
 export class EmployeeCategoryController {
 	constructor(private readonly categoryService: EmployeeCategoryService) {}

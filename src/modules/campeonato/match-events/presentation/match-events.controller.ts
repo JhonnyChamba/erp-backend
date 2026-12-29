@@ -13,10 +13,12 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { MatchEventsService } from '../application/match-events.service';
 import { CreateMatchEventDto, UpdateMatchEventDto } from '../application/dto/match-event.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-010', '/campeonato')
 @Controller('campeonato/match-events')
 export class MatchEventsController {
   constructor(private readonly service: MatchEventsService) {}

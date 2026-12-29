@@ -1,4 +1,5 @@
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { CreateBranchCompanyUseCase } from "../application/use-cases/create-branch-company.use-case";
 import { UpdateBranchCompanyUseCase } from "../application/use-cases/update-branch-company.use-case";
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
@@ -11,7 +12,7 @@ import { UpdateBranchCompanyDto } from "../application/dto/update-branch-company
 import { ListBranchCompanyDto } from "../application/dto/list-branch-company.dto";
 import { AuthGuard } from "@nestjs/passport";
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
 @Controller('branchCompany')
 export class BranchCompanyController {
 
@@ -25,6 +26,7 @@ export class BranchCompanyController {
 	) { }
 
 	@Post()
+	@RequireAccess('MOD-006', '/configuracion', '/configuracion?tab=sucursales')
 	create(@Body() dto: CreateBranchCompanyDto, @Req() req: any) {
 		return this.createUseCase.execute(dto, req.user);
 	}
@@ -46,6 +48,7 @@ export class BranchCompanyController {
 	}
 
 	@Patch(':id')
+	@RequireAccess('MOD-006', '/configuracion', '/configuracion?tab=sucursales')
 	update(
 		@Param('id') id: number,
 		@Body() dto: UpdateBranchCompanyDto,
@@ -57,11 +60,13 @@ export class BranchCompanyController {
 
 	/** Define la matriz de la empresa (la anterior deja de serlo). */
 	@Patch(':id/set-matrix')
+	@RequireAccess('MOD-006', '/configuracion', '/configuracion?tab=sucursales')
 	setMatrix(@Param('id') id: number, @Req() req: any) {
 		return this.setMatrixUseCase.execute(Number(id), Number(req.companyId));
 	}
 
 	@Delete(':id')
+	@RequireAccess('MOD-006', '/configuracion', '/configuracion?tab=sucursales')
 	remove(@Param('id') id: number, @Req() req: any) {
 		return this.deleteUseCase.execute(Number(id), Number(req.companyId));
 	}

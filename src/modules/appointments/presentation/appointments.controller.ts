@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { AppointmentsService } from '../application/appointments.service';
 import {
 	CreateAppointmentDto,
@@ -21,7 +22,8 @@ import {
 	SaveEmployeeScheduleDto,
 } from '../application/dto/appointment.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('/citas', '/citas/calendario', '/citas/ordenes', '/citas/horarios')
 @Controller('appointments')
 export class AppointmentsController {
 	constructor(private readonly appointmentsService: AppointmentsService) {}

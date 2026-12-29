@@ -1,5 +1,6 @@
 import { requireCompanyId } from 'src/common/http/company-context';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { Controller, Get, Post, Body, Param, Patch, Query, Req, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { Throttle } from '@nestjs/throttler';
@@ -9,7 +10,8 @@ import { ResendEmailDto } from '../application/dto/resend-email.dto';
 import { SriDocumentLogService } from '../application/sri-document-log.service';
 import { VoucherMailService } from 'src/modules/mail/voucher-mail.service';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-001', '/ventas/facturas', '/ventas')
 @Controller('sales/invoices')
 export class InvoiceController {
 	constructor(

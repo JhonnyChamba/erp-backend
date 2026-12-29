@@ -13,10 +13,12 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
+import { PermissionsGuard, RequireAccess } from 'src/auth/guards/permissions.guard';
 import { EmployeeService } from '../application/employee.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './../application/dto/employee.dto';
 
-@UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
+@UseGuards(AuthGuard('jwt'), CompanyAccessGuard, PermissionsGuard)
+@RequireAccess('MOD-008', '/talento-humano/empleados', '/rrhh/empleados', '/talento-humano')
 @Controller('hr/employees')
 export class EmployeeController {
 	constructor(private readonly employeeService: EmployeeService) {}
