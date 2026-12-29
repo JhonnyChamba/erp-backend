@@ -19,6 +19,12 @@ import { BranchCompanyOrmEntity } from 'src/modules/branch-company/infrastructur
 import { CompanyOrmEntity } from 'src/modules/company/infrastructure/persistence/company.orm-entity';
 import { buildInvoiceXml, todayInEcuador } from './sri-xml.builder';
 import { calculateInvoiceTaxes } from './tax-calculation.util';
+import {
+	CONSUMIDOR_FINAL_MAX_TOTAL,
+	isValidEmailFormat,
+	SRI_PAYMENT_METHODS,
+	validateSriBuyerIdentification,
+} from 'src/common/utils/ecuador-id.util';
 import { TaxService } from 'src/modules/configuration/application/tax.service';
 import { sleep, SriCommunicationError, SriMessage } from './sri-client';
 import { generateSriAccessKey } from './sri-access-key.util';
@@ -87,6 +93,27 @@ export class InvoiceService {
 	async create(dto: CreateInvoiceDto, companyId: number, userId?: number, idempotencyKey?: string) {
 		if (!dto.details || dto.details.length === 0) {
 			throw new BadRequestException('La factura debe tener al menos un ítem o servicio en el detalle.');
+		}
+
+		const idValidation = validateSriBuyerIdentification(dto.customer_id_type, dto.customer_id_number);
+		if (!idValidation.valid) {
+			throw new BadRequestException(idValidation.message);
+		}
+		dto.customer_id_number = idValidation.normalized;
+
+		if (dto.customer_email && dto.customer_email.trim() !== '' && !isValidEmailFormat(dto.customer_email)) {
+			throw new BadRequestException('El correo electrónico del cliente no tiene un formato válido.');
+		}
+
+		if (
+			dto.payment_method !== undefined &&
+			dto.payment_method !== null &&
+			String(dto.payment_method).trim() !== '' &&
+			!SRI_PAYMENT_METHODS.includes(String(dto.payment_method).trim() as (typeof SRI_PAYMENT_METHODS)[number])
+		) {
+			throw new BadRequestException(
+				'La forma de pago no pertenece al catálogo vigente del SRI (01, 15, 16, 17, 18, 19, 20, 21).',
+			);
 		}
 
 		const resolvedKey = (idempotencyKey || (dto as any).idempotency_key || '').trim() || undefined;
@@ -318,6 +345,11 @@ export class InvoiceService {
 		});
 
 		const taxCalc = calculateInvoiceTaxes(calculationInputs);
+		if (String(dto.customer_id_type).trim() === '07' && Number(taxCalc.total) > CONSUMIDOR_FINAL_MAX_TOTAL) {
+			throw new BadRequestException(
+				`No se puede emitir factura a Consumidor Final (07) por un total mayor a $${CONSUMIDOR_FINAL_MAX_TOTAL.toFixed(2)} USD.`,
+			);
+		}
 		const detailEntities: InvoiceDetailOrmEntity[] = [];
 
 		for (let idx = 0; idx < dto.details.length; idx++) {

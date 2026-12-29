@@ -172,9 +172,9 @@ describe('InvoiceService - validación de impuestos por línea', () => {
 		const result = await service.create(
 			{
 				branchId: 1,
-				customer_id_type: '07',
-				customer_id_number: '9999999999999',
-				customer_name: 'CONSUMIDOR FINAL',
+				customer_id_type: '04',
+				customer_id_number: '1790016919001',
+				customer_name: 'EMPRESA PRUEBA',
 				details: [
 					{
 						item_type: 'ITEM',
@@ -204,5 +204,82 @@ describe('InvoiceService - validación de impuestos por línea', () => {
 
 		expect(Number(result.total)).toBe(140.78);
 		expect(Number(result.tax_total)).toBe(20.78);
+	});
+
+	it('rechaza RUC o cédula del comprador inválidos según SRI', async () => {
+		const service = makeService([IVA_15]);
+
+		await expect(
+			service.create(
+				{
+					...baseDto([1]),
+					customer_id_type: '04',
+					customer_id_number: '1790016918001',
+					customer_name: 'EMPRESA PRUEBA',
+				} as any,
+				1,
+			),
+		).rejects.toThrow(BadRequestException);
+
+		await expect(
+			service.create(
+				{
+					...baseDto([1]),
+					customer_id_type: '05',
+					customer_id_number: '1710034066',
+					customer_name: 'PERSONA PRUEBA',
+				} as any,
+				1,
+			),
+		).rejects.toThrow(BadRequestException);
+	});
+
+	it('rechaza Consumidor Final (07) cuando el total supera $50.00 USD', async () => {
+		const service = makeService([IVA_15]);
+		await expect(
+			service.create(
+				{
+					branchId: 1,
+					customer_id_type: '07',
+					customer_id_number: '9999999999999',
+					customer_name: 'CONSUMIDOR FINAL',
+					details: [
+						{
+							item_type: 'SERVICE',
+							description: 'Servicio caro',
+							quantity: 1,
+							unit_price: 50,
+							discount: 0,
+							tax_ids: [1],
+						},
+					],
+				} as any,
+				1,
+			),
+		).rejects.toThrow(BadRequestException);
+	});
+
+	it('rechaza forma de pago fuera del catálogo SRI o correo electrónico inválido', async () => {
+		const service = makeService([IVA_15]);
+
+		await expect(
+			service.create(
+				{
+					...baseDto([1]),
+					payment_method: '99',
+				} as any,
+				1,
+			),
+		).rejects.toThrow(BadRequestException);
+
+		await expect(
+			service.create(
+				{
+					...baseDto([1]),
+					customer_email: 'correo-invalido',
+				} as any,
+				1,
+			),
+		).rejects.toThrow(BadRequestException);
 	});
 });

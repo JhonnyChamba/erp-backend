@@ -1,6 +1,8 @@
 import {
 	ArrayNotEmpty,
 	IsArray,
+	IsEmail,
+	IsIn,
 	IsInt,
 	IsNotEmpty,
 	IsNumber,
@@ -8,9 +10,11 @@ import {
 	IsPositive,
 	IsString,
 	Min,
+	ValidateIf,
 	ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { SRI_IDENTIFICATION_TYPES, SRI_PAYMENT_METHODS } from 'src/common/utils/ecuador-id.util';
 
 export class CreateInvoiceDetailDto {
 	@IsString()
@@ -105,6 +109,9 @@ export class CreateInvoiceDto {
 
 	@IsString()
 	@IsNotEmpty()
+	@IsIn(SRI_IDENTIFICATION_TYPES, {
+		message: 'Tipo de identificación inválido. Use 04 (RUC), 05 (Cédula), 06 (Pasaporte), 07 (Consumidor Final) o 08 (Exterior).',
+	})
 	customer_id_type: string;
 
 	@IsString()
@@ -119,7 +126,8 @@ export class CreateInvoiceDto {
 	@IsOptional()
 	customer_address?: string;
 
-	@IsString()
+	@ValidateIf((o) => o.customer_email !== undefined && o.customer_email !== null && String(o.customer_email).trim() !== '')
+	@IsEmail({}, { message: 'El correo electrónico del cliente no tiene un formato válido.' })
 	@IsOptional()
 	customer_email?: string;
 
@@ -128,6 +136,9 @@ export class CreateInvoiceDto {
 	customer_phone?: string;
 
 	@IsString()
+	@IsIn(SRI_PAYMENT_METHODS, {
+		message: 'La forma de pago no pertenece al catálogo vigente del SRI (01, 15, 16, 17, 18, 19, 20, 21).',
+	})
 	@IsOptional()
 	payment_method?: string;
 
