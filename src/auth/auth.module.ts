@@ -6,6 +6,7 @@ import { RolesOrmEntity, RoleModuleOrmEntity } from 'src/modules/roles/infrastru
 import { UserCompanyOrmEntity } from 'src/modules/user-company/infrastructure/persistence/user-company.orm-entity';
 import { UsersOrmEntity } from 'src/modules/users/infrastructure/persistence/users.orm-entity';
 import { AuthLoginAttemptOrmEntity } from './entities/auth-login-attempt.orm-entity';
+import { PasswordResetTokenOrmEntity } from './entities/password-reset-token.orm-entity';
 import { JwtStrategy } from './strategies/jwt/jwt.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -32,6 +33,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
       UserCompanyOrmEntity,
       UsersOrmEntity,
       AuthLoginAttemptOrmEntity,
+      PasswordResetTokenOrmEntity,
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

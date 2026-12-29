@@ -1,11 +1,15 @@
 import { FindUserByEmailUseCase } from 'src/modules/users/application/use-cases/login-get-users.use-case';
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
+import { createHash, randomBytes } from 'crypto';
 import * as argon2 from 'argon2';
 import { UsersOrmEntity } from 'src/modules/users/infrastructure/persistence/users.orm-entity';
 import { AuthLoginAttemptOrmEntity } from './entities/auth-login-attempt.orm-entity';
+import { PasswordResetTokenOrmEntity } from './entities/password-reset-token.orm-entity';
+import { MAIL_TRANSPORT, type MailTransport } from 'src/modules/mail/mail.transport';
+import { buildPasswordResetEmailHtml } from 'src/modules/mail/mail-template.util';
 
 @Injectable()
 export class AuthService {
@@ -16,6 +20,12 @@ export class AuthService {
 		private readonly usersRepo: Repository<UsersOrmEntity>,
 		@InjectRepository(AuthLoginAttemptOrmEntity)
 		private readonly loginAttemptRepo: Repository<AuthLoginAttemptOrmEntity>,
+		@Optional()
+		@InjectRepository(PasswordResetTokenOrmEntity)
+		private readonly passwordResetRepo?: Repository<PasswordResetTokenOrmEntity>,
+		@Optional()
+		@Inject(MAIL_TRANSPORT)
+		private readonly mailTransport?: MailTransport,
 	) { }
 
 	private getMaxFailedAttempts(): number {
@@ -152,5 +162,118 @@ export class AuthService {
 			super_admin: isSuperAdmin,
 			multi_company: user.multi_company,
 		};
+	}
+
+	private hashResetToken(rawToken: string): string {
+		return createHash('sha256').update(rawToken).digest('hex');
+	}
+
+	private resolveFrontendBaseUrl(): string {
+		const raw = (process.env.FRONTEND_URL || '')
+			.split(',')
+			.map((s) => s.trim())
+			.find(Boolean);
+		return (raw || 'http://localhost:5173').replace(/\/+$/, '');
+	}
+
+	async requestPasswordReset(email: string, ipAddress: string | null = null): Promise<{ message: string }> {
+		const genericMessage = 'Si el correo está registrado en el sistema, recibirás un enlace para restablecer tu contraseña.';
+		const normalizedEmail = String(email || '').trim().toLowerCase();
+		if (!normalizedEmail || !this.passwordResetRepo) {
+			return { message: genericMessage };
+		}
+
+		const user = await this.usersRepo.findOne({
+			where: { email: normalizedEmail, deleted: false, enabled: true },
+			select: ['id', 'email', 'name_user', 'last_name_user'],
+		});
+
+		if (!user) {
+			return { message: genericMessage };
+		}
+
+		const now = new Date();
+		const expiresMinutes = 30;
+		const expiresAt = new Date(now.getTime() + expiresMinutes * 60_000);
+
+		await this.passwordResetRepo.update(
+			{ user_id: user.id, used_at: IsNull() },
+			{ used_at: now },
+		);
+
+		const rawToken = randomBytes(32).toString('hex');
+		const tokenHash = this.hashResetToken(rawToken);
+
+		await this.passwordResetRepo.save(
+			this.passwordResetRepo.create({
+				user_id: user.id,
+				token_hash: tokenHash,
+				expires_at: expiresAt,
+				used_at: null,
+				request_ip: ipAddress ? String(ipAddress).slice(0, 64) : null,
+			}),
+		);
+
+		const resetUrl = `${this.resolveFrontendBaseUrl()}/reset-password?token=${encodeURIComponent(rawToken)}`;
+		const fullName = `${user.name_user || ''} ${user.last_name_user || ''}`.trim() || user.email;
+
+		if (this.mailTransport) {
+			try {
+				await this.mailTransport.sendMail({
+					to: user.email,
+					subject: 'Recuperación de contraseña - Deskounta ERP',
+					html: buildPasswordResetEmailHtml({
+						fullName,
+						resetUrl,
+						expiresMinutes,
+					}),
+				});
+			} catch {
+				// No revelar fallos de envío al solicitante
+			}
+		}
+
+		return { message: genericMessage };
+	}
+
+	async resetPassword(rawToken: string, newPassword: string): Promise<{ message: string }> {
+		const token = String(rawToken || '').trim();
+		if (!token || !this.passwordResetRepo) {
+			throw new BadRequestException('El enlace de recuperación es inválido o ha expirado.');
+		}
+		if (!newPassword || newPassword.length < 8) {
+			throw new BadRequestException('La contraseña debe tener al menos 8 caracteres.');
+		}
+
+		const tokenHash = this.hashResetToken(token);
+		const record = await this.passwordResetRepo.findOne({
+			where: { token_hash: tokenHash, used_at: IsNull() },
+		});
+
+		const now = new Date();
+		if (!record || new Date(record.expires_at) <= now) {
+			throw new BadRequestException('El enlace de recuperación es inválido o ha expirado.');
+		}
+
+		const user = await this.usersRepo.findOne({
+			where: { id: record.user_id, deleted: false, enabled: true },
+			select: ['id', 'locked_until'],
+		});
+		if (!user) {
+			throw new BadRequestException('El usuario asociado no se encuentra activo.');
+		}
+
+		const updateRes = await this.passwordResetRepo.update(
+			{ id: record.id, used_at: IsNull() },
+			{ used_at: now },
+		);
+		if (!updateRes.affected) {
+			throw new BadRequestException('El enlace de recuperación ya fue utilizado.');
+		}
+
+		const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
+		await this.usersRepo.update({ id: user.id }, { password: passwordHash });
+
+		return { message: 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.' };
 	}
 }

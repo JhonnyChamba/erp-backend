@@ -10,6 +10,7 @@ import { AuthService } from './auth.service';
 import { AccessControlService } from './access-control.service';
 import { CreateUsersDto } from 'src/modules/users/application/dto/create-users.dto';
 import { LoginDto } from './dto/login.dto';
+import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -41,6 +42,29 @@ export class AuthController {
 	async login(@Body() body: LoginDto, @Req() req: any) {
 		const ip = req?.ips?.length ? req.ips[0] : req?.ip || null;
 		return this.authService.login(body.email, body.password, ip);
+	}
+
+	@Throttle({
+		default: {
+			limit: Number(process.env.THROTTLE_AUTH_RESET_LIMIT || 5),
+			ttl: Number(process.env.THROTTLE_AUTH_RESET_TTL_MS || 60000),
+		},
+	})
+	@Post('forgot-password')
+	async forgotPassword(@Body() body: ForgotPasswordDto, @Req() req: any) {
+		const ip = req?.ips?.length ? req.ips[0] : req?.ip || null;
+		return this.authService.requestPasswordReset(body.email, ip);
+	}
+
+	@Throttle({
+		default: {
+			limit: Number(process.env.THROTTLE_AUTH_RESET_LIMIT || 5),
+			ttl: Number(process.env.THROTTLE_AUTH_RESET_TTL_MS || 60000),
+		},
+	})
+	@Post('reset-password')
+	async resetPassword(@Body() body: ResetPasswordDto) {
+		return this.authService.resetPassword(body.token, body.password);
 	}
 
 	/** Datos básicos del usuario autenticado (perfil). No incluye la contraseña. */
