@@ -350,6 +350,52 @@ export class InvoiceService {
 				`No se puede emitir factura a Consumidor Final (07) por un total mayor a $${CONSUMIDOR_FINAL_MAX_TOTAL.toFixed(2)} USD.`,
 			);
 		}
+
+		let resolvedPayments: Array<{
+			formaPago: string;
+			total: number;
+			plazo?: number;
+			unidadTiempo?: string;
+		}>;
+		if (Array.isArray(dto.payments) && dto.payments.length > 0) {
+			resolvedPayments = dto.payments.map((p, i) => {
+				const formaPago = String(p.formaPago || '').trim();
+				if (!SRI_PAYMENT_METHODS.includes(formaPago as (typeof SRI_PAYMENT_METHODS)[number])) {
+					throw new BadRequestException(`La forma de pago #${i + 1} (${formaPago}) no pertenece al catálogo SRI.`);
+				}
+				const total = Number(p.total);
+				if (!Number.isFinite(total) || total <= 0) {
+					throw new BadRequestException(`El valor del pago #${i + 1} debe ser mayor a 0.`);
+				}
+				const plazo = p.plazo !== undefined && p.plazo !== null ? Number(p.plazo) : undefined;
+				if (plazo !== undefined && (!Number.isFinite(plazo) || plazo < 0)) {
+					throw new BadRequestException(`El plazo del pago #${i + 1} no puede ser negativo.`);
+				}
+				return {
+					formaPago,
+					total: Number(total.toFixed(2)),
+					...(plazo !== undefined && plazo > 0
+						? { plazo: Math.round(plazo), unidadTiempo: p.unidadTiempo || 'dias' }
+						: {}),
+				};
+			});
+			const paymentsSum = Number(
+				resolvedPayments.reduce((acc, p) => acc + p.total, 0).toFixed(2),
+			);
+			const invoiceTotal = Number(Number(taxCalc.total).toFixed(2));
+			if (Math.abs(paymentsSum - invoiceTotal) > 0.01) {
+				throw new BadRequestException(
+					`La suma de las formas de pago ($${paymentsSum.toFixed(2)}) debe ser igual al importe total de la factura ($${invoiceTotal.toFixed(2)}).`,
+				);
+			}
+		} else {
+			resolvedPayments = [
+				{
+					formaPago: dto.payment_method || '01',
+					total: Number(Number(taxCalc.total).toFixed(2)),
+				},
+			];
+		}
 		const detailEntities: InvoiceDetailOrmEntity[] = [];
 
 		for (let idx = 0; idx < dto.details.length; idx++) {
@@ -435,7 +481,8 @@ export class InvoiceService {
 			customer_address: dto.customer_address?.trim() || '',
 			customer_email: dto.customer_email?.trim() || '',
 			customer_phone: dto.customer_phone?.trim() || '',
-			payment_method: dto.payment_method || '01',
+			payment_method: resolvedPayments[0]?.formaPago || dto.payment_method || '01',
+			payments: resolvedPayments,
 			access_key: accessKey,
 			idempotency_key: idempotencyKey || null,
 			status: 'ISSUED',

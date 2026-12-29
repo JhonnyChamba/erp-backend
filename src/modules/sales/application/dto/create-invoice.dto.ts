@@ -1,4 +1,5 @@
 import {
+	ArrayMinSize,
 	ArrayNotEmpty,
 	IsArray,
 	IsEmail,
@@ -15,6 +16,32 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { SRI_IDENTIFICATION_TYPES, SRI_PAYMENT_METHODS } from 'src/common/utils/ecuador-id.util';
+
+export const SRI_TIME_UNITS = ['dias', 'meses', 'anos'] as const;
+
+export class InvoicePaymentDto {
+	@IsString()
+	@IsIn(SRI_PAYMENT_METHODS, {
+		message: 'La forma de pago no pertenece al catálogo vigente del SRI (01, 15, 16, 17, 18, 19, 20, 21).',
+	})
+	formaPago: string;
+
+	@Type(() => Number)
+	@IsNumber({}, { message: 'El valor del pago debe ser numérico.' })
+	@IsPositive({ message: 'El valor de cada pago debe ser mayor a 0.' })
+	total: number;
+
+	@Type(() => Number)
+	@IsNumber({}, { message: 'El plazo debe ser numérico.' })
+	@Min(0, { message: 'El plazo no puede ser negativo.' })
+	@IsOptional()
+	plazo?: number;
+
+	@IsString()
+	@IsIn(SRI_TIME_UNITS, { message: 'La unidad de tiempo debe ser dias, meses o anos.' })
+	@IsOptional()
+	unidadTiempo?: string;
+}
 
 export class CreateInvoiceDetailDto {
 	@IsString()
@@ -141,6 +168,13 @@ export class CreateInvoiceDto {
 	})
 	@IsOptional()
 	payment_method?: string;
+
+	@IsArray()
+	@ArrayMinSize(1, { message: 'Debe incluir al menos una forma de pago.' })
+	@ValidateNested({ each: true })
+	@Type(() => InvoicePaymentDto)
+	@IsOptional()
+	payments?: InvoicePaymentDto[];
 
 	@IsString()
 	@IsOptional()

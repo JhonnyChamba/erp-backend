@@ -282,4 +282,34 @@ describe('InvoiceService - validación de impuestos por línea', () => {
 			),
 		).rejects.toThrow(BadRequestException);
 	});
+
+	it('acepta múltiples formas de pago cuando suman el total exacto y rechaza si no coinciden', async () => {
+		const service = makeService([IVA_15]);
+
+		const ok = await service.create(
+			{
+				...baseDto([1]),
+				payments: [
+					{ formaPago: '01', total: 5.5 },
+					{ formaPago: '19', total: 6, plazo: 30, unidadTiempo: 'dias' },
+				],
+			} as any,
+			1,
+		);
+		expect(ok.payments).toHaveLength(2);
+		expect(ok.payment_method).toBe('01');
+
+		await expect(
+			service.create(
+				{
+					...baseDto([1]),
+					payments: [
+						{ formaPago: '01', total: 5 },
+						{ formaPago: '19', total: 5 },
+					],
+				} as any,
+				1,
+			),
+		).rejects.toThrow(BadRequestException);
+	});
 });

@@ -82,6 +82,14 @@ export class InvoiceOrmEntity {
 	@Column({ length: 2, default: '01' })
 	payment_method: string;
 
+	@Column({ type: 'jsonb', nullable: true })
+	payments: Array<{
+		formaPago: string;
+		total: number;
+		plazo?: number;
+		unidadTiempo?: string;
+	}> | null;
+
 	// Clave de Acceso SRI (49 dígitos numéricos para facturación electrónica)
 	@Column({ length: 49, nullable: true })
 	access_key: string;

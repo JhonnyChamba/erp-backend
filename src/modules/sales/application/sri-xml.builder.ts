@@ -81,6 +81,22 @@ export function buildInvoiceXml(inv: InvoiceOrmEntity, company: CompanyOrmEntity
 		`${tag('estab', inv.establishment)}${tag('ptoEmi', inv.emission_point)}${tag('secuencial', inv.sequential)}` +
 		`${tag('dirMatriz', company.address_matriz)}${rimpe}</infoTributaria>`;
 
+	const paymentRows =
+		Array.isArray((inv as any).payments) && (inv as any).payments.length > 0
+			? (inv as any).payments
+			: [{ formaPago: inv.payment_method || '01', total: inv.total }];
+
+	const pagosXml = paymentRows
+		.map((p: { formaPago: string; total: number; plazo?: number; unidadTiempo?: string }) => {
+			const plazoVal = p.plazo !== undefined && p.plazo !== null ? Number(p.plazo) : 0;
+			const plazoTags =
+				Number.isFinite(plazoVal) && plazoVal > 0
+					? `${tag('plazo', Math.round(plazoVal))}${tag('unidadTiempo', p.unidadTiempo || 'dias')}`
+					: '';
+			return `<pago>${tag('formaPago', p.formaPago || '01')}${tag('total', money(p.total))}${plazoTags}</pago>`;
+		})
+		.join('');
+
 	const isFinal = inv.customer_id_type === '07';
 	const infoFactura =
 		`<infoFactura>${tag('fechaEmision', ddmmyyyy(inv.issue_date))}` +
@@ -94,7 +110,7 @@ export function buildInvoiceXml(inv: InvoiceOrmEntity, company: CompanyOrmEntity
 		`${tag('totalSinImpuestos', money(inv.subtotal))}${tag('totalDescuento', money(inv.discount_total))}` +
 		`<totalConImpuestos>${totalImpuestos}</totalConImpuestos>` +
 		`${tag('propina', '0.00')}${tag('importeTotal', money(inv.total))}${tag('moneda', 'DOLAR')}` +
-		`<pagos><pago>${tag('formaPago', inv.payment_method)}${tag('total', money(inv.total))}</pago></pagos></infoFactura>`;
+		`<pagos>${pagosXml}</pagos></infoFactura>`;
 
 	const detalles = details
 		.map((d, i) => {
