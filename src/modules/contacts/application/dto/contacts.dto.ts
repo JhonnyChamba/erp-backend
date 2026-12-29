@@ -1,4 +1,4 @@
-import { IsBoolean, IsEmail, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export const CONTACT_STATES = ['activo', 'inactivo'];
@@ -129,4 +129,108 @@ export class ContactCategoryDto {
 	@IsOptional()
 	@IsBoolean()
 	status?: boolean;
+}
+
+export class BulkContactCategoryRowDto extends ContactCategoryDto {}
+
+export class BulkCreateContactCategoriesDto {
+	@IsOptional()
+	@IsString()
+	fileName?: string;
+
+	@IsOptional()
+	@IsString()
+	mimeType?: string;
+
+	@IsOptional()
+	@IsString()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => BulkContactCategoryRowDto)
+	categories: BulkContactCategoryRowDto[];
+}
+
+export class BulkCustomerRowDto extends CustomerDto {
+	@IsOptional()
+	@IsString()
+	category?: string;
+}
+
+export class BulkCreateCustomersDto {
+	@IsOptional()
+	@IsString()
+	fileName?: string;
+
+	@IsOptional()
+	@IsString()
+	mimeType?: string;
+
+	@IsOptional()
+	@IsString()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => BulkCustomerRowDto)
+	customers: BulkCustomerRowDto[];
+}
+
+export class BulkProviderRowDto extends ProviderDto {
+	@IsOptional()
+	@IsString()
+	category?: string;
+}
+
+export class BulkCreateProvidersDto {
+	@IsOptional()
+	@IsString()
+	fileName?: string;
+
+	@IsOptional()
+	@IsString()
+	mimeType?: string;
+
+	@IsOptional()
+	@IsString()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => BulkProviderRowDto)
+	providers: BulkProviderRowDto[];
+}
+
+export class BulkSellerRowDto extends SellerDto {
+	@IsOptional()
+	@IsString()
+	category?: string;
+}
+
+export class BulkCreateSellersDto {
+	@IsOptional()
+	@IsString()
+	fileName?: string;
+
+	@IsOptional()
+	@IsString()
+	mimeType?: string;
+
+	@IsOptional()
+	@IsString()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => BulkSellerRowDto)
+	sellers: BulkSellerRowDto[];
 }

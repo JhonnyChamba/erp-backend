@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Req, U
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { ContactsService } from '../application/contacts.service';
-import { CustomerDto } from '../application/dto/contacts.dto';
+import { BulkCreateCustomersDto, CustomerDto } from '../application/dto/contacts.dto';
 
 // La empresa la valida CompanyAccessGuard (pertenencia del usuario) y queda en req.companyId.
 @UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
@@ -28,6 +28,18 @@ export class CustomersController {
 	@Post()
 	create(@Body() dto: CustomerDto, @Req() req: any) {
 		return this.contactsService.create('customer', dto, req.companyId, req.user?.user_id ?? req.user?.id);
+	}
+
+	@Post('bulk')
+	bulkCreate(@Body() dto: BulkCreateCustomersDto, @Req() req: any) {
+		return this.contactsService.bulkCreateContacts(
+			'customer',
+			dto.customers,
+			{ fileName: dto.fileName, mimeType: dto.mimeType, fileBase64: dto.fileBase64 },
+			req.companyId,
+			req.user?.user_id ?? req.user?.id,
+			req.user?.user_name,
+		);
 	}
 
 	@Patch(':id')

@@ -37,6 +37,9 @@ export abstract class ContactBaseOrmEntity {
 	category_id: number | null;
 
 	@Column({ default: false })
+	is_bulk_import: boolean;
+
+	@Column({ default: false })
 	deleted: boolean;
 
 	@Column({ nullable: true })
@@ -127,6 +130,9 @@ export class ContactCategoryOrmEntity {
 
 	@Column({ default: true })
 	status: boolean;
+
+	@Column({ default: false })
+	is_bulk_import: boolean;
 
 	@Column({ default: false })
 	deleted: boolean;

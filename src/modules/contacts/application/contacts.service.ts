@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { ContactBaseOrmEntity, ContactCategoryOrmEntity, CustomerOrmEntity, ProviderOrmEntity, SellerOrmEntity } from '../infrastructure/persistence/contacts.orm-entity';
-import { CONTACT_CATEGORY_TYPES, ContactCategoryDto, CustomerDto, ProviderDto, SellerDto } from './dto/contacts.dto';
+import { CONTACT_CATEGORY_TYPES, ContactCategoryDto, CustomerDto, PAYMENT_TERMS, ProviderDto, SellerDto } from './dto/contacts.dto';
+import { BulkImportsService } from 'src/modules/bulk-imports/application/bulk-imports.service';
 
 export type ContactKind = 'customer' | 'provider' | 'seller';
 export type ContactCategoryType = 'CLIENTE' | 'PROVEEDOR' | 'VENDEDOR';
@@ -17,6 +18,7 @@ export class ContactsService {
 		@InjectRepository(ProviderOrmEntity) private readonly providerRepo: Repository<ProviderOrmEntity>,
 		@InjectRepository(SellerOrmEntity) private readonly sellerRepo: Repository<SellerOrmEntity>,
 		@InjectRepository(ContactCategoryOrmEntity) private readonly categoryRepo: Repository<ContactCategoryOrmEntity>,
+		@Optional() private readonly bulkImportsService?: BulkImportsService,
 	) {}
 
 	private repo(kind: ContactKind): Repository<any> {
@@ -466,6 +468,282 @@ export class ContactsService {
 			status: c.status,
 			created_at: new Date(c.created_at).toISOString().slice(0, 10),
 		};
+	}
+
+	async bulkCreateCategories(
+		dto: { categories: ContactCategoryDto[]; fileName?: string; mimeType?: string; fileBase64?: string },
+		companyId: number,
+		userId?: number,
+		userName?: string,
+	) {
+		const rows = Array.isArray(dto?.categories) ? dto.categories : [];
+		if (rows.length === 0) {
+			throw new BadRequestException('Debe enviar al menos una categoría para importar.');
+		}
+
+		const result = await this.categoryRepo.manager.transaction(async (manager) => {
+			const repo = manager.getRepository(ContactCategoryOrmEntity);
+			const existing = await repo.find({
+				where: { company_id: companyId, deleted: false },
+				select: ['id', 'code', 'name', 'category_type'],
+			});
+
+			const usedCodes = new Set(existing.map((c) => (c.code || '').trim().toUpperCase()).filter(Boolean));
+			const usedNamesByType = new Set(
+				existing.map((c) => `${c.category_type}::${(c.name || '').trim().toLowerCase()}`),
+			);
+
+			let maxSeq = 0;
+			for (const c of existing) {
+				const match = /^CAT-(\d+)$/i.exec((c.code || '').trim());
+				if (match) {
+					const num = parseInt(match[1], 10);
+					if (num > maxSeq) maxSeq = num;
+				}
+			}
+			const nextAutoCode = () => {
+				do {
+					maxSeq += 1;
+					const candidate = `CAT-${String(maxSeq).padStart(3, '0')}`;
+					if (!usedCodes.has(candidate)) {
+						usedCodes.add(candidate);
+						return candidate;
+					}
+				} while (true);
+			};
+
+			const created: any[] = [];
+			const errors: Array<{ row: number; code: string; name: string; message: string }> = [];
+
+			for (let idx = 0; idx < rows.length; idx++) {
+				const row = rows[idx];
+				const rowNum = idx + 1;
+				const rawCode = (row?.code || '').trim().toUpperCase();
+				const name = (row?.name || '').trim();
+				const categoryType = (row?.category_type || '').trim().toUpperCase() as ContactCategoryType;
+
+				if (!name) {
+					errors.push({ row: rowNum, code: rawCode, name: '', message: 'El nombre de la categoría es obligatorio.' });
+					continue;
+				}
+				if (!CONTACT_CATEGORY_TYPES.includes(categoryType)) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: 'Tipo inválido. Use CLIENTE, PROVEEDOR o VENDEDOR.',
+					});
+					continue;
+				}
+				const nameKey = `${categoryType}::${name.toLowerCase()}`;
+				if (usedNamesByType.has(nameKey)) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe una categoría "${name}" para ${categoryType}.`,
+					});
+					continue;
+				}
+				if (rawCode && usedCodes.has(rawCode)) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe una categoría con código ${rawCode}.`,
+					});
+					continue;
+				}
+
+				const finalCode = rawCode || nextAutoCode();
+				if (rawCode) usedCodes.add(rawCode);
+				usedNamesByType.add(nameKey);
+
+				const saved = await repo.save(
+					repo.create({
+						company_id: companyId,
+						code: finalCode,
+						name,
+						category_type: categoryType,
+						description: (row?.description || '').trim(),
+						status: row?.status ?? true,
+						is_bulk_import: true,
+						deleted: false,
+						created_by: userId ?? null,
+					}),
+				);
+				created.push(this.toCategoryItem(saved));
+			}
+
+			return {
+				createdCount: created.length,
+				skippedCount: errors.length,
+				created,
+				errors,
+			};
+		});
+
+		if (this.bulkImportsService) {
+			await this.bulkImportsService.recordImport({
+				companyId,
+				module: 'CONTACTS',
+				entityType: 'CATEGORIES',
+				fileName: dto.fileName,
+				mimeType: dto.mimeType,
+				fileBase64: dto.fileBase64,
+				totalRows: rows.length,
+				createdCount: result.createdCount,
+				skippedCount: result.skippedCount,
+				errors: result.errors,
+				createdBy: userId ?? null,
+				createdUserName: userName ?? null,
+			});
+		}
+
+		return result;
+	}
+
+	async bulkCreateContacts(
+		kind: ContactKind,
+		rows: Array<Record<string, any>>,
+		fileMeta: { fileName?: string; mimeType?: string; fileBase64?: string },
+		companyId: number,
+		userId?: number,
+		userName?: string,
+	) {
+		if (!Array.isArray(rows) || rows.length === 0) {
+			throw new BadRequestException(`Debe enviar al menos un ${LABEL[kind].toLowerCase()} para importar.`);
+		}
+
+		const entityClass =
+			kind === 'customer' ? CustomerOrmEntity : kind === 'provider' ? ProviderOrmEntity : SellerOrmEntity;
+		const expectedCategoryType = this.expectedCategoryType(kind);
+
+		const result = await this.categoryRepo.manager.transaction(async (manager) => {
+			const repo = manager.getRepository(entityClass as any);
+			const catRepo = manager.getRepository(ContactCategoryOrmEntity);
+
+			const [existingDocs, categories] = await Promise.all([
+				repo.find({
+					where: { company_id: companyId, deleted: false },
+					select: ['id', 'num_document'],
+				}),
+				catRepo.find({
+					where: { company_id: companyId, category_type: expectedCategoryType, deleted: false, status: true },
+					select: ['id', 'code', 'name'],
+				}),
+			]);
+
+			const usedDocs = new Set(existingDocs.map((d: any) => String(d.num_document || '').trim()));
+			const normalizeKey = (s: string) =>
+				s
+					.trim()
+					.normalize('NFD')
+					.replace(/[\u0300-\u036f]/g, '')
+					.toLowerCase();
+
+			const created: any[] = [];
+			const errors: Array<{ row: number; code: string; name: string; message: string }> = [];
+
+			for (let idx = 0; idx < rows.length; idx++) {
+				const raw = this.trimStrings(rows[idx] || {});
+				const rowNum = idx + 1;
+				const docNum = String(raw.num_document || '').trim();
+				const docType = String(raw.tipo_documento || '').trim();
+				const displayName =
+					kind === 'seller'
+						? `${raw.nombres || ''} ${raw.apellidos || ''}`.trim()
+						: String(raw.razon_social || '').trim();
+
+				try {
+					this.requireFields(kind, raw);
+					const validDoc = this.validateDocument(kind, docType, docNum);
+					if (usedDocs.has(validDoc)) {
+						throw new ConflictException(`Ya existe un ${LABEL[kind].toLowerCase()} con el documento ${validDoc}.`);
+					}
+
+					let categoryId: number | null = null;
+					if (raw.category_id !== undefined && raw.category_id !== null && Number(raw.category_id) > 0) {
+						const found = categories.find((c) => c.id === Number(raw.category_id));
+						if (!found) {
+							throw new BadRequestException('La categoría seleccionada no existe o está inactiva.');
+						}
+						categoryId = found.id;
+					} else if (raw.category) {
+						const key = normalizeKey(String(raw.category));
+						const found = categories.find(
+							(c) => normalizeKey(c.name) === key || normalizeKey(c.code) === key,
+						);
+						if (!found) {
+							throw new BadRequestException(`Categoría "${raw.category}" no encontrada o inactiva.`);
+						}
+						categoryId = found.id;
+					}
+
+					if (kind === 'provider' && raw.forma_pago && !PAYMENT_TERMS.includes(raw.forma_pago)) {
+						throw new BadRequestException(`Forma de pago "${raw.forma_pago}" no válida.`);
+					}
+					if (kind === 'seller' && raw.comision_pct !== undefined) {
+						const pct = Number(raw.comision_pct);
+						if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+							throw new BadRequestException('La comisión (%) debe estar entre 0 y 100.');
+						}
+						raw.comision_pct = pct;
+					}
+
+					delete raw.category;
+					usedDocs.add(validDoc);
+
+					const entity = repo.create({
+						...raw,
+						num_document: validDoc,
+						category_id: categoryId,
+						company_id: companyId,
+						created_by: userId ?? null,
+						estado: 'activo',
+						is_bulk_import: true,
+						deleted: false,
+					});
+					const saved = await repo.save(entity);
+					created.push(this.toItem(kind, saved));
+				} catch (err: any) {
+					errors.push({
+						row: rowNum,
+						code: docNum,
+						name: displayName,
+						message: err?.message || 'Error al validar la fila.',
+					});
+				}
+			}
+
+			return {
+				createdCount: created.length,
+				skippedCount: errors.length,
+				created,
+				errors,
+			};
+		});
+
+		if (this.bulkImportsService) {
+			const entityType =
+				kind === 'customer' ? 'CUSTOMERS' : kind === 'provider' ? 'PROVIDERS' : 'SELLERS';
+			await this.bulkImportsService.recordImport({
+				companyId,
+				module: 'CONTACTS',
+				entityType,
+				fileName: fileMeta.fileName,
+				mimeType: fileMeta.mimeType,
+				fileBase64: fileMeta.fileBase64,
+				totalRows: rows.length,
+				createdCount: result.createdCount,
+				skippedCount: result.skippedCount,
+				errors: result.errors,
+				createdBy: userId ?? null,
+				createdUserName: userName ?? null,
+			});
+		}
+
+		return result;
 	}
 
 	async listCategories(companyId: number, type?: string) {

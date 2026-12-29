@@ -1,4 +1,4 @@
-import { CreateInventoryItemDto, UpdateInventoryItemDto, CreateInventoryServiceDto, UpdateInventoryServiceDto, CreateInventorySubcontractDto, UpdateInventorySubcontractDto, CreateInventoryCategoryDto, UpdateInventoryCategoryDto, CreateInventoryWarehouseDto, UpdateInventoryWarehouseDto, CreateUnifiedItemDto, UpdateUnifiedItemDto, CreateInventoryTransferDto, CreateInventoryAdjustmentDto } from '../application/dto/inventory.dto';
+import { CreateInventoryItemDto, UpdateInventoryItemDto, BulkCreateInventoryItemsDto, CreateInventoryServiceDto, UpdateInventoryServiceDto, BulkCreateInventoryServicesDto, CreateInventorySubcontractDto, UpdateInventorySubcontractDto, BulkCreateInventorySubcontractsDto, CreateInventoryCategoryDto, UpdateInventoryCategoryDto, BulkCreateInventoryCategoriesDto, CreateInventoryWarehouseDto, UpdateInventoryWarehouseDto, BulkCreateInventoryWarehousesDto, CreateUnifiedItemDto, UpdateUnifiedItemDto, CreateInventoryTransferDto, CreateInventoryAdjustmentDto } from '../application/dto/inventory.dto';
 import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { InventoryService } from '../application/inventory.service';
@@ -36,6 +36,16 @@ export class InventoryController {
 	) {
 		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
 		return this.inventoryService.createItem(dto, companyId, req.user?.user_id);
+	}
+
+	@Post('items/bulk')
+	bulkCreateItems(
+		@Body() dto: BulkCreateInventoryItemsDto,
+		@Headers('x-company-id') headerCompanyId: string,
+		@Req() req: any,
+	) {
+		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
+		return this.inventoryService.bulkCreateItems(dto, companyId, req.user?.user_id, req.user?.user_name);
 	}
 
 	@Patch('items/:id')
@@ -83,6 +93,16 @@ export class InventoryController {
 		return this.inventoryService.createService(dto, companyId, req.user?.user_id);
 	}
 
+	@Post('services/bulk')
+	bulkCreateServices(
+		@Body() dto: BulkCreateInventoryServicesDto,
+		@Headers('x-company-id') headerCompanyId: string,
+		@Req() req: any,
+	) {
+		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
+		return this.inventoryService.bulkCreateServices(dto, companyId, req.user?.user_id, req.user?.user_name);
+	}
+
 	@Patch('services/:id')
 	updateService(
 		@Param('id') id: string,
@@ -126,6 +146,16 @@ export class InventoryController {
 	) {
 		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
 		return this.inventoryService.createSubcontract(dto, companyId, req.user?.user_id);
+	}
+
+	@Post('subcontracts/bulk')
+	bulkCreateSubcontracts(
+		@Body() dto: BulkCreateInventorySubcontractsDto,
+		@Headers('x-company-id') headerCompanyId: string,
+		@Req() req: any,
+	) {
+		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
+		return this.inventoryService.bulkCreateSubcontracts(dto, companyId, req.user?.user_id, req.user?.user_name);
 	}
 
 	@Patch('subcontracts/:id')
@@ -174,6 +204,16 @@ export class InventoryController {
 		return this.inventoryService.createCategory(dto, companyId, req.user?.user_id);
 	}
 
+	@Post('categories/bulk')
+	bulkCreateCategories(
+		@Body() dto: BulkCreateInventoryCategoriesDto,
+		@Headers('x-company-id') headerCompanyId: string,
+		@Req() req: any,
+	) {
+		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
+		return this.inventoryService.bulkCreateCategories(dto, companyId, req.user?.user_id, req.user?.user_name);
+	}
+
 	@Patch('categories/:id')
 	updateCategory(
 		@Param('id') id: string,
@@ -217,6 +257,16 @@ export class InventoryController {
 	) {
 		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
 		return this.inventoryService.createWarehouse(dto, companyId, req.user?.user_id);
+	}
+
+	@Post('warehouses/bulk')
+	bulkCreateWarehouses(
+		@Body() dto: BulkCreateInventoryWarehousesDto,
+		@Headers('x-company-id') headerCompanyId: string,
+		@Req() req: any,
+	) {
+		const companyId = this.resolveCompanyId(undefined, headerCompanyId, dto.companyId, req);
+		return this.inventoryService.bulkCreateWarehouses(dto, companyId, req.user?.user_id, req.user?.user_name);
 	}
 
 	@Patch('warehouses/:id')

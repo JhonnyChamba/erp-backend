@@ -4,6 +4,7 @@ import { DataSource, EntityManager, Repository } from 'typeorm';
 import Decimal from 'decimal.js';
 import { randomUUID } from 'crypto';
 import { TaxService } from 'src/modules/configuration/application/tax.service';
+import { BulkImportsService } from 'src/modules/bulk-imports/application/bulk-imports.service';
 import { TaxOrmEntity } from 'src/modules/configuration/infrastructure/persistence/tax.orm-entity';
 import {
 	InventoryCategoryOrmEntity,
@@ -60,6 +61,8 @@ export class InventoryService {
 		private readonly dataSource: DataSource,
 		@Optional()
 		private readonly taxService?: TaxService,
+		@Optional()
+		private readonly bulkImportsService?: BulkImportsService,
 	) {}
 
 	private async resolveInventoryTaxes(
@@ -254,6 +257,7 @@ export class InventoryService {
 				warehouse_location: dto.warehouse_location || dto.location || 'Bodega Principal',
 				description: dto.description || '',
 				enabled: dto.enabled ?? dto.status ?? true,
+				is_bulk_import: false,
 				deleted: false,
 				company: { id: companyId } as any,
 				created_by: userId,
@@ -292,6 +296,238 @@ export class InventoryService {
 			});
 			return this.mapItem(fresh || saved, companyId);
 		});
+	}
+
+	async bulkCreateItems(
+		dto: {
+			items: Array<CreateInventoryItemDto & { vat_tax?: string }>;
+			fileName?: string;
+			mimeType?: string;
+			fileBase64?: string;
+		},
+		companyId: number,
+		userId?: number,
+		userName?: string,
+	) {
+		const rows = Array.isArray(dto?.items) ? dto.items : [];
+		if (rows.length === 0) {
+			throw new BadRequestException('Debe enviar al menos un artículo para importar.');
+		}
+
+		const result = await this.dataSource.transaction(async (manager) => {
+			const itemRepo = manager.getRepository(InventoryItemOrmEntity);
+			const catRepo = manager.getRepository(InventoryCategoryOrmEntity);
+			const taxRepo = manager.getRepository(TaxOrmEntity);
+
+			const [existingItems, categories, vatTaxes] = await Promise.all([
+				itemRepo.find({
+					where: { company: { id: companyId }, deleted: false },
+					select: ['id', 'code', 'name'],
+				}),
+				catRepo.find({
+					where: { company: { id: companyId }, deleted: false, enabled: true },
+					select: ['id', 'code', 'name', 'category_type'],
+				}),
+				taxRepo.find({
+					where: { sri_tax_code: '2', status: 'ACTIVO', deleted: false },
+				}),
+			]);
+
+			const usedCodes = new Set(existingItems.map((i) => (i.code || '').trim().toUpperCase()).filter(Boolean));
+			const usedNames = new Set(existingItems.map((i) => (i.name || '').trim().toLowerCase()).filter(Boolean));
+
+			const productCategories = categories.filter(
+				(c) => !c.category_type || c.category_type === 'PRODUCT' || c.category_type === 'ALL',
+			);
+
+			let maxSeq = 0;
+			for (const i of existingItems) {
+				const match = /^ART-(\d+)$/i.exec((i.code || '').trim());
+				if (match) {
+					const num = parseInt(match[1], 10);
+					if (num > maxSeq) maxSeq = num;
+				}
+			}
+
+			const nextAutoCode = () => {
+				do {
+					maxSeq += 1;
+					const candidate = `ART-${String(maxSeq).padStart(3, '0')}`;
+					if (!usedCodes.has(candidate)) {
+						usedCodes.add(candidate);
+						return candidate;
+					}
+				} while (true);
+			};
+
+			const normalizeKey = (s: string) =>
+				s
+					.trim()
+					.normalize('NFD')
+					.replace(/[\u0300-\u036f]/g, '')
+					.toLowerCase();
+
+			const resolveCategory = (rawId?: number, rawLabel?: string) => {
+				if (rawId) {
+					return productCategories.find((c) => c.id === Number(rawId)) || null;
+				}
+				const key = normalizeKey(rawLabel || '');
+				if (!key) return null;
+				return (
+					productCategories.find(
+						(c) => normalizeKey(c.name) === key || normalizeKey(c.code) === key,
+					) || null
+				);
+			};
+
+			const resolveVatTax = (rawId?: number, rawLabel?: string) => {
+				if (rawId) {
+					return vatTaxes.find((t) => t.id === Number(rawId)) || null;
+				}
+				const key = normalizeKey(rawLabel || '');
+				if (!key) return null;
+				return (
+					vatTaxes.find(
+						(t) =>
+							normalizeKey(t.description) === key ||
+							normalizeKey(t.code) === key ||
+							`${Number(t.percentage)}%` === key ||
+							String(Number(t.percentage)) === key,
+					) || null
+				);
+			};
+
+			const created: any[] = [];
+			const errors: Array<{ row: number; code: string; name: string; message: string }> = [];
+
+			for (let idx = 0; idx < rows.length; idx++) {
+				const item = rows[idx];
+				const rowNum = idx + 1;
+				const name = (item?.name || '').trim();
+				const rawCode = (item?.code || '').trim().toUpperCase();
+
+				if (!name) {
+					errors.push({ row: rowNum, code: rawCode, name: '', message: 'El nombre del artículo es obligatorio.' });
+					continue;
+				}
+				if (usedNames.has(name.toLowerCase())) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe un artículo con el nombre "${name}".`,
+					});
+					continue;
+				}
+				if (rawCode && usedCodes.has(rawCode)) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe un artículo con el código "${rawCode}".`,
+					});
+					continue;
+				}
+
+				const cat = resolveCategory(item?.category_id ?? item?.categoryId, item?.category);
+				if (!cat) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Categoría de producto inválida o inactiva: "${item?.category || item?.category_id || ''}".`,
+					});
+					continue;
+				}
+
+				const vatTax = resolveVatTax(item?.vat_tax_id ?? item?.vatTaxId, item?.vat_tax);
+				if (!vatTax) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Impuesto IVA inválido o inactivo: "${item?.vat_tax || item?.vat_tax_id || ''}".`,
+					});
+					continue;
+				}
+
+				const costPrice = Number(item?.cost_price ?? item?.costPrice ?? 0);
+				const salePrice = Number(item?.sale_price ?? item?.salePrice ?? 0);
+				const stockMin = Number(item?.stock_min ?? item?.stockMin ?? 0);
+				if (!Number.isFinite(costPrice) || costPrice < 0) {
+					errors.push({ row: rowNum, code: rawCode, name, message: 'El costo referencial no es válido.' });
+					continue;
+				}
+				if (!Number.isFinite(salePrice) || salePrice < 0) {
+					errors.push({ row: rowNum, code: rawCode, name, message: 'El precio de venta no es válido.' });
+					continue;
+				}
+				if (!Number.isFinite(stockMin) || stockMin < 0) {
+					errors.push({ row: rowNum, code: rawCode, name, message: 'El stock mínimo no es válido.' });
+					continue;
+				}
+
+				const finalCode = rawCode || nextAutoCode();
+				if (rawCode) usedCodes.add(rawCode);
+				usedNames.add(name.toLowerCase());
+
+				const entity = itemRepo.create({
+					code: finalCode,
+					sku: (item?.sku || '').trim(),
+					name,
+					category_id: cat.id,
+					category: cat.name,
+					unit_measure: (item?.unit_measure || item?.unit || 'UND').trim().toUpperCase() || 'UND',
+					cost_price: costPrice,
+					sale_price: salePrice,
+					vat_tax_id: vatTax.id,
+					tax_units_per_unit: 1,
+					stock_current: 0,
+					stock_min: stockMin,
+					warehouse_location: 'Bodega Principal',
+					description: (item?.description || '').trim(),
+					enabled: true,
+					is_bulk_import: true,
+					deleted: false,
+					company: { id: companyId } as any,
+					created_by: userId,
+				});
+				const saved = await itemRepo.save(entity);
+				await this.ensureItemInUnified(manager, saved, companyId, []);
+
+				const fresh = await itemRepo.findOne({
+					where: { id: saved.id },
+					relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+				});
+				created.push(this.mapItem(fresh || saved, companyId));
+			}
+
+			return {
+				createdCount: created.length,
+				skippedCount: errors.length,
+				created,
+				errors,
+			};
+		});
+
+		if (this.bulkImportsService) {
+			await this.bulkImportsService.recordImport({
+				companyId,
+				module: 'INVENTORY',
+				entityType: 'ITEMS',
+				fileName: dto.fileName,
+				mimeType: dto.mimeType,
+				fileBase64: dto.fileBase64,
+				totalRows: rows.length,
+				createdCount: result.createdCount,
+				skippedCount: result.skippedCount,
+				errors: result.errors,
+				createdBy: userId ?? null,
+				createdUserName: userName ?? null,
+			});
+		}
+
+		return result;
 	}
 
 	async updateItem(id: number, companyId: number, dto: UpdateInventoryItemDto) {
@@ -536,6 +772,7 @@ export class InventoryService {
 			description: r.description || '',
 			status,
 			enabled: status,
+			is_bulk_import: Boolean(r.is_bulk_import),
 			created_at: r.created_at,
 		};
 	}
@@ -571,6 +808,7 @@ export class InventoryService {
 				estimated_duration: dto.estimated_duration || dto.estimatedDuration || 'Según alcance',
 				description: dto.description || '',
 				enabled: dto.enabled ?? dto.status ?? true,
+				is_bulk_import: false,
 				deleted: false,
 				company: { id: companyId } as any,
 				created_by: userId,
@@ -589,6 +827,208 @@ export class InventoryService {
 			});
 			return this.mapService(fresh || saved, companyId);
 		});
+	}
+
+	async bulkCreateServices(
+		dto: {
+			services: Array<CreateInventoryServiceDto & { vat_tax?: string }>;
+			fileName?: string;
+			mimeType?: string;
+			fileBase64?: string;
+		},
+		companyId: number,
+		userId?: number,
+		userName?: string,
+	) {
+		const rows = Array.isArray(dto?.services) ? dto.services : [];
+		if (rows.length === 0) {
+			throw new BadRequestException('Debe enviar al menos un servicio para importar.');
+		}
+
+		const result = await this.dataSource.transaction(async (manager) => {
+			const serviceRepo = manager.getRepository(InventoryServiceOrmEntity);
+			const catRepo = manager.getRepository(InventoryCategoryOrmEntity);
+			const taxRepo = manager.getRepository(TaxOrmEntity);
+
+			const [existingServices, categories, vatTaxes] = await Promise.all([
+				serviceRepo.find({
+					where: { company: { id: companyId }, deleted: false },
+					select: ['id', 'code', 'name'],
+				}),
+				catRepo.find({
+					where: { company: { id: companyId }, deleted: false, enabled: true },
+					select: ['id', 'code', 'name', 'category_type'],
+				}),
+				taxRepo.find({
+					where: { sri_tax_code: '2', status: 'ACTIVO', deleted: false },
+				}),
+			]);
+
+			const usedCodes = new Set(existingServices.map((s) => (s.code || '').trim().toUpperCase()).filter(Boolean));
+			const usedNames = new Set(existingServices.map((s) => (s.name || '').trim().toLowerCase()).filter(Boolean));
+			const serviceCategories = categories.filter(
+				(c) => !c.category_type || c.category_type === 'SERVICE' || c.category_type === 'ALL',
+			);
+
+			let maxSeq = 0;
+			for (const s of existingServices) {
+				const match = /^SRV-(\d+)$/i.exec((s.code || '').trim());
+				if (match) {
+					const num = parseInt(match[1], 10);
+					if (num > maxSeq) maxSeq = num;
+				}
+			}
+			const nextAutoCode = () => {
+				do {
+					maxSeq += 1;
+					const candidate = `SRV-${String(maxSeq).padStart(3, '0')}`;
+					if (!usedCodes.has(candidate)) {
+						usedCodes.add(candidate);
+						return candidate;
+					}
+				} while (true);
+			};
+
+			const normalizeKey = (s: string) =>
+				s
+					.trim()
+					.normalize('NFD')
+					.replace(/[\u0300-\u036f]/g, '')
+					.toLowerCase();
+
+			const resolveVatTax = (rawId?: number | null, rawLabel?: string) => {
+				if (rawId) return vatTaxes.find((t) => t.id === Number(rawId)) || null;
+				const key = normalizeKey(rawLabel || '');
+				if (!key) return null;
+				return (
+					vatTaxes.find(
+						(t) =>
+							normalizeKey(t.description) === key ||
+							normalizeKey(t.code) === key ||
+							`${Number(t.percentage)}%` === key ||
+							String(Number(t.percentage)) === key,
+					) || null
+				);
+			};
+
+			const created: any[] = [];
+			const errors: Array<{ row: number; code: string; name: string; message: string }> = [];
+
+			for (let idx = 0; idx < rows.length; idx++) {
+				const row = rows[idx];
+				const rowNum = idx + 1;
+				const name = (row?.name || '').trim();
+				const rawCode = (row?.code || '').trim().toUpperCase();
+
+				if (!name) {
+					errors.push({ row: rowNum, code: rawCode, name: '', message: 'El nombre del servicio es obligatorio.' });
+					continue;
+				}
+				if (usedNames.has(name.toLowerCase())) {
+					errors.push({ row: rowNum, code: rawCode, name, message: `Ya existe un servicio con el nombre "${name}".` });
+					continue;
+				}
+				if (rawCode && usedCodes.has(rawCode)) {
+					errors.push({ row: rowNum, code: rawCode, name, message: `Ya existe un servicio con el código "${rawCode}".` });
+					continue;
+				}
+
+				const rawCat = (row?.category || '').trim();
+				let categoryName = 'Servicios Profesionales';
+				if (rawCat) {
+					const key = normalizeKey(rawCat);
+					const matchedCat = serviceCategories.find(
+						(c) => normalizeKey(c.name) === key || normalizeKey(c.code) === key,
+					);
+					if (!matchedCat) {
+						errors.push({
+							row: rowNum,
+							code: rawCode,
+							name,
+							message: `Categoría "${rawCat}" no encontrada o no aplica a Servicios.`,
+						});
+						continue;
+					}
+					categoryName = matchedCat.name;
+				}
+
+				const vatTax = resolveVatTax(row?.vat_tax_id ?? row?.vatTaxId, row?.vat_tax);
+				if (!vatTax) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: 'Impuesto IVA inválido o no encontrado en el catálogo.',
+					});
+					continue;
+				}
+
+				const salePrice = Number(row?.sale_price ?? row?.salePrice ?? 0);
+				if (!Number.isFinite(salePrice) || salePrice < 0) {
+					errors.push({ row: rowNum, code: rawCode, name, message: 'El precio de venta no es válido.' });
+					continue;
+				}
+				const baseCost = Number(row?.base_cost ?? row?.costPrice ?? 0);
+				if (!Number.isFinite(baseCost) || baseCost < 0) {
+					errors.push({ row: rowNum, code: rawCode, name, message: 'El costo base no es válido.' });
+					continue;
+				}
+
+				const finalCode = rawCode || nextAutoCode();
+				if (rawCode) usedCodes.add(rawCode);
+				usedNames.add(name.toLowerCase());
+
+				const entity = serviceRepo.create({
+					code: finalCode,
+					name,
+					category: categoryName,
+					billing_unit: (row?.billing_unit || row?.unit || 'SERV').trim() || 'SERV',
+					base_cost: baseCost,
+					sale_price: salePrice,
+					vat_tax_id: vatTax.id,
+					tax_units_per_unit: Number(row?.tax_units_per_unit ?? row?.taxUnitsPerUnit ?? 1),
+					estimated_duration: (row?.estimated_duration || row?.estimatedDuration || 'Según alcance').trim(),
+					description: (row?.description || '').trim(),
+					enabled: row?.enabled ?? row?.status ?? true,
+					is_bulk_import: true,
+					deleted: false,
+					company: { id: companyId } as any,
+					created_by: userId,
+				});
+				const saved = await serviceRepo.save(entity);
+				const fresh = await serviceRepo.findOne({
+					where: { id: saved.id },
+					relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+				});
+				created.push(this.mapService(fresh || saved, companyId));
+			}
+
+			return {
+				createdCount: created.length,
+				skippedCount: errors.length,
+				created,
+				errors,
+			};
+		});
+
+		if (this.bulkImportsService) {
+			await this.bulkImportsService.recordImport({
+				companyId,
+				module: 'INVENTORY',
+				entityType: 'SERVICES',
+				fileName: dto.fileName,
+				mimeType: dto.mimeType,
+				fileBase64: dto.fileBase64,
+				totalRows: rows.length,
+				createdCount: result.createdCount,
+				skippedCount: result.skippedCount,
+				errors: result.errors,
+				createdBy: userId ?? null,
+				createdUserName: userName ?? null,
+			});
+		}
+
+		return result;
 	}
 
 	async updateService(id: number, companyId: number, dto: UpdateInventoryServiceDto) {
@@ -681,6 +1121,7 @@ export class InventoryService {
 			description: r.description || '',
 			status,
 			enabled: status,
+			is_bulk_import: Boolean(r.is_bulk_import),
 			created_at: r.created_at,
 		};
 	}
@@ -718,11 +1159,12 @@ export class InventoryService {
 				includes_materials: Boolean(dto.includes_materials ?? dto.includesMaterials),
 				description: dto.description || '',
 				enabled: dto.enabled ?? dto.status ?? true,
+				is_bulk_import: false,
 				deleted: false,
 				company: { id: companyId } as any,
 				created_by: userId,
 			});
-			const saved = await manager.save(InventorySubcontractOrmEntity, entity);
+		const saved = await manager.save(InventorySubcontractOrmEntity, entity);
 			await this.syncExtraTaxLinks(
 				manager,
 				InventorySubcontractTaxOrmEntity,
@@ -736,6 +1178,210 @@ export class InventoryService {
 			});
 			return this.mapSubcontract(fresh || saved, companyId);
 		});
+	}
+
+	async bulkCreateSubcontracts(
+		dto: {
+			subcontracts: Array<CreateInventorySubcontractDto & { vat_tax?: string }>;
+			fileName?: string;
+			mimeType?: string;
+			fileBase64?: string;
+		},
+		companyId: number,
+		userId?: number,
+		userName?: string,
+	) {
+		const rows = Array.isArray(dto?.subcontracts) ? dto.subcontracts : [];
+		if (rows.length === 0) {
+			throw new BadRequestException('Debe enviar al menos un registro de mano de obra o subcontrato para importar.');
+		}
+
+		const result = await this.dataSource.transaction(async (manager) => {
+			const subRepo = manager.getRepository(InventorySubcontractOrmEntity);
+			const catRepo = manager.getRepository(InventoryCategoryOrmEntity);
+			const taxRepo = manager.getRepository(TaxOrmEntity);
+
+			const [existingSubs, categories, vatTaxes] = await Promise.all([
+				subRepo.find({
+					where: { company: { id: companyId }, deleted: false },
+					select: ['id', 'code', 'name'],
+				}),
+				catRepo.find({
+					where: { company: { id: companyId }, deleted: false, enabled: true },
+					select: ['id', 'code', 'name', 'category_type'],
+				}),
+				taxRepo.find({
+					where: { sri_tax_code: '2', status: 'ACTIVO', deleted: false },
+				}),
+			]);
+
+			const usedCodes = new Set(existingSubs.map((s) => (s.code || '').trim().toUpperCase()).filter(Boolean));
+			const usedNames = new Set(existingSubs.map((s) => (s.name || '').trim().toLowerCase()).filter(Boolean));
+			const laborCategories = categories.filter(
+				(c) => !c.category_type || c.category_type === 'LABOR' || c.category_type === 'ALL',
+			);
+
+			let maxSeq = 0;
+			for (const s of existingSubs) {
+				const match = /^MO-(\d+)$/i.exec((s.code || '').trim());
+				if (match) {
+					const num = parseInt(match[1], 10);
+					if (num > maxSeq) maxSeq = num;
+				}
+			}
+			const nextAutoCode = () => {
+				do {
+					maxSeq += 1;
+					const candidate = `MO-${String(maxSeq).padStart(3, '0')}`;
+					if (!usedCodes.has(candidate)) {
+						usedCodes.add(candidate);
+						return candidate;
+					}
+				} while (true);
+			};
+
+			const normalizeKey = (s: string) =>
+				s
+					.trim()
+					.normalize('NFD')
+					.replace(/[\u0300-\u036f]/g, '')
+					.toLowerCase();
+
+			const resolveVatTax = (rawId?: number | null, rawLabel?: string) => {
+				if (rawId) return vatTaxes.find((t) => t.id === Number(rawId)) || null;
+				const key = normalizeKey(rawLabel || '');
+				if (!key) return null;
+				return (
+					vatTaxes.find(
+						(t) =>
+							normalizeKey(t.description) === key ||
+							normalizeKey(t.code) === key ||
+							`${Number(t.percentage)}%` === key ||
+							String(Number(t.percentage)) === key,
+					) || null
+				);
+			};
+
+			const created: any[] = [];
+			const errors: Array<{ row: number; code: string; name: string; message: string }> = [];
+
+			for (let idx = 0; idx < rows.length; idx++) {
+				const row = rows[idx];
+				const rowNum = idx + 1;
+				const name = (row?.name || '').trim();
+				const rawCode = (row?.code || '').trim().toUpperCase();
+
+				if (!name) {
+					errors.push({ row: rowNum, code: rawCode, name: '', message: 'El nombre del rubro es obligatorio.' });
+					continue;
+				}
+				if (usedNames.has(name.toLowerCase())) {
+					errors.push({ row: rowNum, code: rawCode, name, message: `Ya existe un rubro con el nombre "${name}".` });
+					continue;
+				}
+				if (rawCode && usedCodes.has(rawCode)) {
+					errors.push({ row: rowNum, code: rawCode, name, message: `Ya existe un rubro con el código "${rawCode}".` });
+					continue;
+				}
+
+				const rawSpecialty = (row?.specialty_area || row?.specialty || '').trim();
+				let specialtyName = 'Mano de Obra';
+				if (rawSpecialty) {
+					const key = normalizeKey(rawSpecialty);
+					const matchedCat = laborCategories.find(
+						(c) => normalizeKey(c.name) === key || normalizeKey(c.code) === key,
+					);
+					if (!matchedCat) {
+						errors.push({
+							row: rowNum,
+							code: rawCode,
+							name,
+							message: `Categoría/Especialidad "${rawSpecialty}" no encontrada o no aplica a Mano de Obra.`,
+						});
+						continue;
+					}
+					specialtyName = matchedCat.name;
+				}
+
+				const vatTax = resolveVatTax(row?.vat_tax_id ?? row?.vatTaxId, row?.vat_tax);
+				if (!vatTax) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: 'Impuesto IVA inválido o no encontrado en el catálogo.',
+					});
+					continue;
+				}
+
+				const unitCost = Number(row?.unit_cost ?? row?.unitCost ?? 0);
+				if (!Number.isFinite(unitCost) || unitCost < 0) {
+					errors.push({ row: rowNum, code: rawCode, name, message: 'El costo unitario no es válido.' });
+					continue;
+				}
+				const suggestedPrice = Number(row?.suggested_price ?? row?.suggestedPrice ?? 0);
+				if (!Number.isFinite(suggestedPrice) || suggestedPrice < 0) {
+					errors.push({ row: rowNum, code: rawCode, name, message: 'El precio sugerido no es válido.' });
+					continue;
+				}
+
+				const finalCode = rawCode || nextAutoCode();
+				if (rawCode) usedCodes.add(rawCode);
+				usedNames.add(name.toLowerCase());
+
+				const entity = subRepo.create({
+					code: finalCode,
+					name,
+					specialty_area: specialtyName,
+					contractor_name: (row?.contractor_name || row?.contractorName || '').trim(),
+					contractor_ruc: (row?.contractor_ruc || row?.contractorTaxId || '').trim(),
+					unit_measure: (row?.unit_measure || row?.unit || 'HORA_HOMBRE').trim() || 'HORA_HOMBRE',
+					unit_cost: unitCost,
+					suggested_price: suggestedPrice,
+					vat_tax_id: vatTax.id,
+					tax_units_per_unit: Number(row?.tax_units_per_unit ?? row?.taxUnitsPerUnit ?? 1),
+					includes_materials: Boolean(row?.includes_materials ?? row?.includesMaterials),
+					description: (row?.description || '').trim(),
+					enabled: row?.enabled ?? row?.status ?? true,
+					is_bulk_import: true,
+					deleted: false,
+					company: { id: companyId } as any,
+					created_by: userId,
+				});
+				const saved = await subRepo.save(entity);
+				const fresh = await subRepo.findOne({
+					where: { id: saved.id },
+					relations: ['company', 'vat_tax', 'extra_tax_links', 'extra_tax_links.tax'],
+				});
+				created.push(this.mapSubcontract(fresh || saved, companyId));
+			}
+
+			return {
+				createdCount: created.length,
+				skippedCount: errors.length,
+				created,
+				errors,
+			};
+		});
+
+		if (this.bulkImportsService) {
+			await this.bulkImportsService.recordImport({
+				companyId,
+				module: 'INVENTORY',
+				entityType: 'SUBCONTRACTS',
+				fileName: dto.fileName,
+				mimeType: dto.mimeType,
+				fileBase64: dto.fileBase64,
+				totalRows: rows.length,
+				createdCount: result.createdCount,
+				skippedCount: result.skippedCount,
+				errors: result.errors,
+				createdBy: userId ?? null,
+				createdUserName: userName ?? null,
+			});
+		}
+
+		return result;
 	}
 
 	async updateSubcontract(id: number, companyId: number, dto: UpdateInventorySubcontractDto) {
@@ -836,6 +1482,7 @@ export class InventoryService {
 			description: r.description || '',
 			status,
 			enabled: status,
+			is_bulk_import: Boolean(r.is_bulk_import),
 			created_at: r.created_at,
 		};
 	}
@@ -867,6 +1514,7 @@ export class InventoryService {
 			description: r.description || '',
 			enabled: r.enabled !== false,
 			status: r.enabled !== false,
+			is_bulk_import: Boolean(r.is_bulk_import),
 			companyId,
 			created_at: r.created_at,
 		}));
@@ -874,7 +1522,10 @@ export class InventoryService {
 
 	async createCategory(dto: CreateInventoryCategoryDto, companyId: number, userId?: number) {
 		const nextCode = await this.generateNextCode(this.categoryRepo, companyId, 'CAT-');
-		const categoryType = (dto.category_type || dto.categoryType || 'ALL').trim().toUpperCase();
+		const categoryType = this.normalizeCategoryType(dto.category_type || dto.categoryType || 'PRODUCT');
+		if (!categoryType) {
+			throw new BadRequestException('Tipo inválido. Usa PRODUCT, SERVICE o LABOR.');
+		}
 
 		const entity = this.categoryRepo.create({
 			code: nextCode,
@@ -882,6 +1533,7 @@ export class InventoryService {
 			category_type: categoryType,
 			description: dto.description || '',
 			enabled: true,
+			is_bulk_import: false,
 			deleted: false,
 			company: { id: companyId } as any,
 			created_by: userId,
@@ -896,9 +1548,193 @@ export class InventoryService {
 			description: saved.description || '',
 			enabled: saved.enabled !== false,
 			status: saved.enabled !== false,
+			is_bulk_import: Boolean(saved.is_bulk_import),
 			companyId,
 			created_at: saved.created_at,
 		};
+	}
+
+	private normalizeCategoryType(raw?: string): string | null {
+		const val = (raw || '')
+			.trim()
+			.normalize('NFD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.toUpperCase();
+		if (
+			[
+				'PRODUCT',
+				'PRODUCTO',
+				'PRODUCTOS',
+				'ARTICULO',
+				'ARTICULOS',
+				'ARTICULOS / PRODUCTOS',
+				'ARTICULOS Y PRODUCTOS',
+				'ITEM',
+			].includes(val)
+		) {
+			return 'PRODUCT';
+		}
+		if (['SERVICE', 'SERVICIO', 'SERVICIOS'].includes(val)) return 'SERVICE';
+		if (
+			[
+				'LABOR',
+				'MANO DE OBRA',
+				'SUBCONTRATO',
+				'SUBCONTRATACION',
+				'MANO DE OBRA / SUBCONTRATACION',
+				'MANO DE OBRA Y SUBCONTRATACION',
+			].includes(val)
+		) {
+			return 'LABOR';
+		}
+		return null;
+	}
+
+	async bulkCreateCategories(
+		dto: {
+			categories: CreateInventoryCategoryDto[];
+			fileName?: string;
+			mimeType?: string;
+			fileBase64?: string;
+		},
+		companyId: number,
+		userId?: number,
+		userName?: string,
+	) {
+		const rows = Array.isArray(dto?.categories) ? dto.categories : [];
+		if (rows.length === 0) {
+			throw new BadRequestException('Debe enviar al menos una categoría para importar.');
+		}
+
+		const result = await this.dataSource.transaction(async (manager) => {
+			const repo = manager.getRepository(InventoryCategoryOrmEntity);
+			const existing = await repo.find({
+				where: { company: { id: companyId }, deleted: false },
+				select: ['id', 'code', 'name'],
+			});
+
+			const usedCodes = new Set(existing.map((c) => (c.code || '').trim().toUpperCase()).filter(Boolean));
+			const usedNames = new Set(existing.map((c) => (c.name || '').trim().toLowerCase()).filter(Boolean));
+
+			let maxSeq = 0;
+			for (const c of existing) {
+				const match = /^CAT-(\d+)$/i.exec((c.code || '').trim());
+				if (match) {
+					const num = parseInt(match[1], 10);
+					if (num > maxSeq) maxSeq = num;
+				}
+			}
+
+			const nextAutoCode = () => {
+				do {
+					maxSeq += 1;
+					const candidate = `CAT-${String(maxSeq).padStart(3, '0')}`;
+					if (!usedCodes.has(candidate)) {
+						usedCodes.add(candidate);
+						return candidate;
+					}
+				} while (true);
+			};
+
+			const created: any[] = [];
+			const errors: Array<{ row: number; code: string; name: string; message: string }> = [];
+
+			for (let idx = 0; idx < rows.length; idx++) {
+				const item = rows[idx];
+				const rowNum = idx + 1;
+				const name = (item?.name || '').trim();
+				const rawCode = (item?.code || '').trim().toUpperCase();
+				const categoryType = this.normalizeCategoryType(item?.category_type || item?.categoryType);
+
+				if (!name) {
+					errors.push({ row: rowNum, code: rawCode, name: '', message: 'El nombre es obligatorio.' });
+					continue;
+				}
+				if (!categoryType) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: 'Tipo inválido. Usa PRODUCT, SERVICE, LABOR o ALL.',
+					});
+					continue;
+				}
+				if (usedNames.has(name.toLowerCase())) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe una categoría con el nombre "${name}".`,
+					});
+					continue;
+				}
+				if (rawCode && usedCodes.has(rawCode)) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe una categoría con el código "${rawCode}".`,
+					});
+					continue;
+				}
+
+				const finalCode = rawCode || nextAutoCode();
+				if (rawCode) usedCodes.add(rawCode);
+				usedNames.add(name.toLowerCase());
+
+				const entity = repo.create({
+					code: finalCode,
+					name,
+					category_type: categoryType,
+					description: (item?.description || '').trim(),
+					enabled: true,
+					is_bulk_import: true,
+					deleted: false,
+					company: { id: companyId } as any,
+					created_by: userId,
+				});
+				const saved = await repo.save(entity);
+				created.push({
+					id: saved.id,
+					code: saved.code,
+					name: saved.name,
+					categoryType: saved.category_type,
+					category_type: saved.category_type,
+					description: saved.description || '',
+					enabled: saved.enabled !== false,
+					status: saved.enabled !== false,
+					is_bulk_import: Boolean(saved.is_bulk_import),
+					companyId,
+					created_at: saved.created_at,
+				});
+			}
+
+			return {
+				createdCount: created.length,
+				skippedCount: errors.length,
+				created,
+				errors,
+			};
+		});
+
+		if (this.bulkImportsService) {
+			await this.bulkImportsService.recordImport({
+				companyId,
+				module: 'INVENTORY',
+				entityType: 'CATEGORIES',
+				fileName: dto.fileName,
+				mimeType: dto.mimeType,
+				fileBase64: dto.fileBase64,
+				totalRows: rows.length,
+				createdCount: result.createdCount,
+				skippedCount: result.skippedCount,
+				errors: result.errors,
+				createdBy: userId ?? null,
+				createdUserName: userName ?? null,
+			});
+		}
+
+		return result;
 	}
 
 	async updateCategory(id: number, companyId: number, dto: UpdateInventoryCategoryDto) {
@@ -925,6 +1761,7 @@ export class InventoryService {
 			description: saved.description || '',
 			enabled: saved.enabled !== false,
 			status: saved.enabled !== false,
+			is_bulk_import: Boolean(saved.is_bulk_import),
 			companyId,
 			created_at: saved.created_at,
 		};
@@ -968,6 +1805,7 @@ export class InventoryService {
 			is_default: Boolean(r.is_default),
 			enabled: r.enabled !== false,
 			status: r.enabled !== false,
+			is_bulk_import: Boolean(r.is_bulk_import),
 			companyId,
 			created_at: r.created_at,
 		}));
@@ -991,6 +1829,7 @@ export class InventoryService {
 				branch_id: dto.branch_id ?? dto.branchId,
 				is_default: isDefault,
 				enabled: (dto.enabled ?? dto.status ?? dto.ind_active) !== false,
+				is_bulk_import: false,
 				deleted: false,
 				company: { id: companyId } as any,
 				created_by: userId,
@@ -1009,10 +1848,155 @@ export class InventoryService {
 				is_default: Boolean(saved.is_default),
 				enabled: saved.enabled !== false,
 				status: saved.enabled !== false,
+				is_bulk_import: Boolean(saved.is_bulk_import),
 				companyId,
 				created_at: saved.created_at,
 			};
 		});
+	}
+
+	async bulkCreateWarehouses(
+		dto: {
+			warehouses: CreateInventoryWarehouseDto[];
+			fileName?: string;
+			mimeType?: string;
+			fileBase64?: string;
+		},
+		companyId: number,
+		userId?: number,
+		userName?: string,
+	) {
+		const rows = Array.isArray(dto?.warehouses) ? dto.warehouses : [];
+		if (rows.length === 0) {
+			throw new BadRequestException('Debe enviar al menos una bodega para importar.');
+		}
+
+		const result = await this.dataSource.transaction(async (manager) => {
+			const repo = manager.getRepository(InventoryWarehouseOrmEntity);
+			const existing = await repo.find({
+				where: { company: { id: companyId }, deleted: false },
+				select: ['id', 'code', 'name'],
+			});
+
+			const usedCodes = new Set(existing.map((w) => (w.code || '').trim().toUpperCase()).filter(Boolean));
+			const usedNames = new Set(existing.map((w) => (w.name || '').trim().toLowerCase()).filter(Boolean));
+
+			let maxSeq = 0;
+			for (const w of existing) {
+				const match = /^BOD-(\d+)$/i.exec((w.code || '').trim());
+				if (match) {
+					const num = parseInt(match[1], 10);
+					if (num > maxSeq) maxSeq = num;
+				}
+			}
+
+			const nextAutoCode = () => {
+				do {
+					maxSeq += 1;
+					const candidate = `BOD-${String(maxSeq).padStart(3, '0')}`;
+					if (!usedCodes.has(candidate)) {
+						usedCodes.add(candidate);
+						return candidate;
+					}
+				} while (true);
+			};
+
+			const created: any[] = [];
+			const errors: Array<{ row: number; code: string; name: string; message: string }> = [];
+
+			for (let idx = 0; idx < rows.length; idx++) {
+				const item = rows[idx];
+				const rowNum = idx + 1;
+				const name = (item?.name || '').trim();
+				const rawCode = (item?.code || '').trim().toUpperCase();
+
+				if (!name) {
+					errors.push({ row: rowNum, code: rawCode, name: '', message: 'El nombre de la bodega es obligatorio.' });
+					continue;
+				}
+				if (usedNames.has(name.toLowerCase())) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe una bodega con el nombre "${name}".`,
+					});
+					continue;
+				}
+				if (rawCode && usedCodes.has(rawCode)) {
+					errors.push({
+						row: rowNum,
+						code: rawCode,
+						name,
+						message: `Ya existe una bodega con el código "${rawCode}".`,
+					});
+					continue;
+				}
+
+				const finalCode = rawCode || nextAutoCode();
+				if (rawCode) usedCodes.add(rawCode);
+				usedNames.add(name.toLowerCase());
+
+				const entity = repo.create({
+					code: finalCode,
+					name,
+					address: (item?.address || '').trim(),
+					responsible: (item?.responsible || '').trim(),
+					phone: (item?.phone || '').trim(),
+					branch_id: item?.branch_id ?? item?.branchId,
+					is_default: false,
+					enabled: true,
+					is_bulk_import: true,
+					deleted: false,
+					company: { id: companyId } as any,
+					created_by: userId,
+				});
+				const saved = await repo.save(entity);
+				created.push({
+					id: saved.id,
+					code: saved.code,
+					name: saved.name,
+					address: saved.address || '',
+					responsible: saved.responsible || '',
+					phone: saved.phone || '',
+					branchId: saved.branch_id,
+					branch_id: saved.branch_id,
+					isDefault: Boolean(saved.is_default),
+					is_default: Boolean(saved.is_default),
+					enabled: saved.enabled !== false,
+					status: saved.enabled !== false,
+					is_bulk_import: Boolean(saved.is_bulk_import),
+					companyId,
+					created_at: saved.created_at,
+				});
+			}
+
+			return {
+				createdCount: created.length,
+				skippedCount: errors.length,
+				created,
+				errors,
+			};
+		});
+
+		if (this.bulkImportsService) {
+			await this.bulkImportsService.recordImport({
+				companyId,
+				module: 'INVENTORY',
+				entityType: 'WAREHOUSES',
+				fileName: dto.fileName,
+				mimeType: dto.mimeType,
+				fileBase64: dto.fileBase64,
+				totalRows: rows.length,
+				createdCount: result.createdCount,
+				skippedCount: result.skippedCount,
+				errors: result.errors,
+				createdBy: userId ?? null,
+				createdUserName: userName ?? null,
+			});
+		}
+
+		return result;
 	}
 
 	async updateWarehouse(id: number, companyId: number, dto: UpdateInventoryWarehouseDto) {
@@ -1054,6 +2038,7 @@ export class InventoryService {
 				is_default: Boolean(saved.is_default),
 				enabled: saved.enabled !== false,
 				status: saved.enabled !== false,
+				is_bulk_import: Boolean(saved.is_bulk_import),
 				companyId,
 				created_at: saved.created_at,
 			};

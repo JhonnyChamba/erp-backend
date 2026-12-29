@@ -17,6 +17,7 @@ import {
 import { InventoryService } from './application/inventory.service';
 import { InventoryController } from './presentation/inventory.controller';
 import { ConfigurationModule } from '../configuration/configuration.module';
+import { BulkImportsModule } from '../bulk-imports/bulk-imports.module';
 
 @Module({
 	imports: [
@@ -35,6 +36,7 @@ import { ConfigurationModule } from '../configuration/configuration.module';
 			InventoryMovementOrmEntity,
 		]),
 		ConfigurationModule,
+		BulkImportsModule,
 	],
 	controllers: [InventoryController],
 	providers: [InventoryService],

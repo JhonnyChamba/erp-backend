@@ -1,4 +1,16 @@
-import { IsArray, IsBoolean, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+	ArrayMaxSize,
+	ArrayMinSize,
+	IsArray,
+	IsBoolean,
+	IsInt,
+	IsNotEmpty,
+	IsNumber,
+	IsOptional,
+	IsString,
+	Min,
+	ValidateNested,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateInventoryItemDto {
@@ -144,6 +156,38 @@ export class CreateInventoryItemDto {
 	@IsBoolean()
 	@IsOptional()
 	status?: boolean;
+}
+
+export class BulkInventoryItemRowDto extends CreateInventoryItemDto {
+	@IsString()
+	@IsOptional()
+	vat_tax?: string;
+}
+
+export class BulkCreateInventoryItemsDto {
+	@Type(() => Number)
+	@IsNumber()
+	@IsOptional()
+	companyId?: number;
+
+	@IsString()
+	@IsOptional()
+	fileName?: string;
+
+	@IsString()
+	@IsOptional()
+	mimeType?: string;
+
+	@IsString()
+	@IsOptional()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => BulkInventoryItemRowDto)
+	items: BulkInventoryItemRowDto[];
 }
 
 export class UpdateInventoryItemDto {
@@ -392,6 +436,38 @@ export class CreateInventoryServiceDto {
 	status?: boolean;
 }
 
+export class BulkInventoryServiceRowDto extends CreateInventoryServiceDto {
+	@IsString()
+	@IsOptional()
+	vat_tax?: string;
+}
+
+export class BulkCreateInventoryServicesDto {
+	@Type(() => Number)
+	@IsNumber()
+	@IsOptional()
+	companyId?: number;
+
+	@IsString()
+	@IsOptional()
+	fileName?: string;
+
+	@IsString()
+	@IsOptional()
+	mimeType?: string;
+
+	@IsString()
+	@IsOptional()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => BulkInventoryServiceRowDto)
+	services: BulkInventoryServiceRowDto[];
+}
+
 export class UpdateInventoryServiceDto {
 	@Type(() => Number)
 	@IsNumber()
@@ -614,6 +690,38 @@ export class CreateInventorySubcontractDto {
 	status?: boolean;
 }
 
+export class BulkInventorySubcontractRowDto extends CreateInventorySubcontractDto {
+	@IsString()
+	@IsOptional()
+	vat_tax?: string;
+}
+
+export class BulkCreateInventorySubcontractsDto {
+	@Type(() => Number)
+	@IsNumber()
+	@IsOptional()
+	companyId?: number;
+
+	@IsString()
+	@IsOptional()
+	fileName?: string;
+
+	@IsString()
+	@IsOptional()
+	mimeType?: string;
+
+	@IsString()
+	@IsOptional()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => BulkInventorySubcontractRowDto)
+	subcontracts: BulkInventorySubcontractRowDto[];
+}
+
 export class UpdateInventorySubcontractDto {
 	@Type(() => Number)
 	@IsNumber()
@@ -774,6 +882,32 @@ export class CreateInventoryCategoryDto {
 	ind_active?: boolean;
 }
 
+export class BulkCreateInventoryCategoriesDto {
+	@Type(() => Number)
+	@IsNumber()
+	@IsOptional()
+	companyId?: number;
+
+	@IsString()
+	@IsOptional()
+	fileName?: string;
+
+	@IsString()
+	@IsOptional()
+	mimeType?: string;
+
+	@IsString()
+	@IsOptional()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => CreateInventoryCategoryDto)
+	categories: CreateInventoryCategoryDto[];
+}
+
 export class UpdateInventoryCategoryDto {
 	@Type(() => Number)
 	@IsNumber()
@@ -868,6 +1002,32 @@ export class CreateInventoryWarehouseDto {
 	@IsBoolean()
 	@IsOptional()
 	ind_active?: boolean;
+}
+
+export class BulkCreateInventoryWarehousesDto {
+	@Type(() => Number)
+	@IsNumber()
+	@IsOptional()
+	companyId?: number;
+
+	@IsString()
+	@IsOptional()
+	fileName?: string;
+
+	@IsString()
+	@IsOptional()
+	mimeType?: string;
+
+	@IsString()
+	@IsOptional()
+	fileBase64?: string;
+
+	@IsArray()
+	@ArrayMinSize(1)
+	@ArrayMaxSize(500)
+	@ValidateNested({ each: true })
+	@Type(() => CreateInventoryWarehouseDto)
+	warehouses: CreateInventoryWarehouseDto[];
 }
 
 export class UpdateInventoryWarehouseDto {

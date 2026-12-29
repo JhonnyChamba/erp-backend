@@ -73,6 +73,9 @@ export class InventoryItemOrmEntity {
 	enabled: boolean;
 
 	@Column({ default: false })
+	is_bulk_import: boolean;
+
+	@Column({ default: false })
 	deleted: boolean;
 
 	@CreateDateColumn({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
@@ -133,6 +136,9 @@ export class InventoryServiceOrmEntity {
 
 	@Column({ default: true })
 	enabled: boolean;
+
+	@Column({ default: false })
+	is_bulk_import: boolean;
 
 	@Column({ default: false })
 	deleted: boolean;
@@ -203,6 +209,9 @@ export class InventorySubcontractOrmEntity {
 	enabled: boolean;
 
 	@Column({ default: false })
+	is_bulk_import: boolean;
+
+	@Column({ default: false })
 	deleted: boolean;
 
 	@CreateDateColumn({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
@@ -240,6 +249,9 @@ export class InventoryCategoryOrmEntity {
 
 	@Column({ default: true })
 	enabled: boolean;
+
+	@Column({ default: false })
+	is_bulk_import: boolean;
 
 	@Column({ default: false })
 	deleted: boolean;
@@ -295,6 +307,9 @@ export class InventoryWarehouseOrmEntity {
 
 	@Column({ default: true })
 	enabled: boolean;
+
+	@Column({ default: false })
+	is_bulk_import: boolean;
 
 	@Column({ default: false })
 	deleted: boolean;

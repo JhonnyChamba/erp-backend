@@ -29,6 +29,7 @@ import { CampeonatoModule } from './modules/campeonato/campeonato.module';
 import { TechnicalServiceModule } from './modules/technical-service/technical-service.module';
 import { CompanyCleanModule } from './modules/company-clean/company-clean.module';
 import { MailModule } from './modules/mail/mail.module';
+import { BulkImportsModule } from './modules/bulk-imports/bulk-imports.module';
 
 @Module({
   imports: [
@@ -101,6 +102,7 @@ import { MailModule } from './modules/mail/mail.module';
     TechnicalServiceModule,
     CompanyCleanModule,
     MailModule,
+    BulkImportsModule,
   ],
   controllers: [AppController],
   providers: [

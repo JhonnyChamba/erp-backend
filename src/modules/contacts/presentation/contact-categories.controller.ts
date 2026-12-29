@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query,
 import { AuthGuard } from '@nestjs/passport';
 import { CompanyAccessGuard } from 'src/auth/guards/company-access.guard';
 import { ContactsService } from '../application/contacts.service';
-import { ContactCategoryDto } from '../application/dto/contacts.dto';
+import { BulkCreateContactCategoriesDto, ContactCategoryDto } from '../application/dto/contacts.dto';
 
 @UseGuards(AuthGuard('jwt'), CompanyAccessGuard)
 @Controller('contact-categories')
@@ -17,6 +17,16 @@ export class ContactCategoriesController {
 	@Post()
 	create(@Body() dto: ContactCategoryDto, @Req() req: any) {
 		return this.contactsService.createCategory(dto, req.companyId, req.user?.user_id ?? req.user?.id);
+	}
+
+	@Post('bulk')
+	bulkCreate(@Body() dto: BulkCreateContactCategoriesDto, @Req() req: any) {
+		return this.contactsService.bulkCreateCategories(
+			dto,
+			req.companyId,
+			req.user?.user_id ?? req.user?.id,
+			req.user?.user_name,
+		);
 	}
 
 	@Patch(':id')
