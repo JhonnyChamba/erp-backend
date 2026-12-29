@@ -28,10 +28,20 @@ export class StorageService {
 		@InjectRepository(UsersOrmEntity)
 		private readonly usersRepo: Repository<UsersOrmEntity>,
 	) {
-		this.supabaseUrl = (process.env.SUPABASE_URL || 'https://tnbfcixqgrspmgqrgnag.supabase.co').replace(/\/+$/, '');
+		this.supabaseUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 		this.supabaseKey = process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 		this.bucketName = process.env.SUPABASE_BUCKET || 'deskounta-assets';
 		this.localUploadsRoot = path.resolve(process.cwd(), 'uploads');
+		if (!this.supabaseUrl) {
+			this.logger.warn('SUPABASE_URL no configurada: el almacenamiento en Supabase fallará si se intenta usar.');
+		}
+	}
+
+	private getSupabaseUrlOrThrow(): string {
+		if (!this.supabaseUrl) {
+			throw new BadRequestException('SUPABASE_URL no está configurada en las variables de entorno.');
+		}
+		return this.supabaseUrl;
 	}
 
 	/** Formato real de la imagen según sus primeros bytes (el mimetype y el nombre los declara el cliente). */
@@ -90,8 +100,9 @@ export class StorageService {
 
 		// 1. Intentar subir a Supabase Storage si se cuenta con la clave
 		if (this.supabaseKey) {
+			const supabaseUrl = this.getSupabaseUrlOrThrow();
 			try {
-				const uploadEndpoint = `${this.supabaseUrl}/storage/v1/object/${this.bucketName}/${storagePath}`;
+				const uploadEndpoint = `${supabaseUrl}/storage/v1/object/${this.bucketName}/${storagePath}`;
 				const res = await fetch(uploadEndpoint, {
 					method: 'POST',
 					headers: {
@@ -104,7 +115,7 @@ export class StorageService {
 				});
 
 				if (res.ok) {
-					const publicUrl = `${this.supabaseUrl}/storage/v1/object/public/${this.bucketName}/${storagePath}?t=${Date.now()}`;
+					const publicUrl = `${supabaseUrl}/storage/v1/object/public/${this.bucketName}/${storagePath}?t=${Date.now()}`;
 					this.logger.log(`[Supabase Storage] Archivo subido con éxito: ${publicUrl}`);
 					return publicUrl;
 				} else {
